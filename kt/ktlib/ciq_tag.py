@@ -56,6 +56,13 @@ DEAFAULT_MULTILINE_BOUNDARY = "\n\n"
 DEAFAULT_SINGLELINE_BOUNDARY_SEEKER = basic_regex_seeker(r"\n")
 DEAFAULT_SINGLELINE_BOUNDARY = "\n"
 
+# A single-line unrecognized-but-tag-shaped header entry: keyword, separator,
+# single-token value ('feature tools_hv', 'RFE: FUSE_IO_URING').  The value must
+# be one token: a multi-word rest-of-line is indistinguishable from prose
+# (eg. cb4b058f3b6 'cyclic statfs syncing, so the numbers reported by "df" ...')
+# and must not be absorbed into the header block.
+UNRECOGNIZED_TAG_LINE_RE = re.compile(r"^(?P<keyword>\S+?)(?P<separator>:[ \t]+|[ \t]+)(?P<value>\S+)$")
+
 
 class CiqTag(Enum):
     # The order of entries here defines the default order in the commit message for newly inserted
@@ -105,6 +112,32 @@ class CiqTag(Enum):
         if not hasattr(self, "order_num_cache"):
             self.order_num_cache = list(type(self)).index(self)
         return self.order_num_cache
+
+
+class _UnrecognizedTag:
+    """Tag-type stand-in for header keywords CiqTag does not know about.
+
+    A header block can carry custom single-line metadata ('feature tools_hv',
+    'RFE: FUSE_IO_URING', 'bugfix geneve_fixes').  Those lines are kept in the
+    block - and therefore in CiqMsg._tags - so get_message() round-trips
+    byte-for-byte, while CommitHeader.from_ciq_msg() routes their name/value
+    pairs into CommitHeader.extras through .value, which mimics CiqTag.value.
+    """
+
+    # add_tag() insertion order: after every recognized tag.
+    _ORDER_NUM = len(list(CiqTag))
+
+    def __init__(self, keyword: str):
+        self.value = [keyword]
+        self.arg_name = keyword
+        self.default_keyword = keyword
+        self.default_separator = DEFAULT_KEYWORD_SEPARATOR
+        self.multiline = False
+        self.boundary_seeker = DEAFAULT_SINGLELINE_BOUNDARY_SEEKER
+        self.default_value_boundary = DEAFAULT_SINGLELINE_BOUNDARY
+
+    def get_order_num(self):
+        return self._ORDER_NUM
 
 
 class TagPosition:
@@ -182,6 +215,42 @@ def get_all_tags_positions(message: str) -> List[TagPosition]:
         (position for ct in CiqTag for position in get_tag_positions(message, ct)),
         key=lambda position: position.keyword_start,
     )
+
+
+def unrecognized_tag_positions(body: str, start: int, end: int) -> Optional[List[TagPosition]]:
+    """Positions for the unrecognized tag-shaped lines filling a gap between tag groups.
+
+    The gap between two consecutive groups of recognized tags is a continuation
+    of the header block only when every line of the gap is itself shaped like a
+    single-line tag: keyword, separator, single-token value (see
+    UNRECOGNIZED_TAG_LINE_RE).  A blank line, an indented continuation, or any
+    multi-word line is prose and ends the block.
+
+    Returns None when the gap is not tag-shaped throughout.
+    """
+    positions = []
+    cursor = start
+    while cursor < end:
+        line_end = body.find("\n", cursor, end)
+        if line_end == -1:
+            return None
+        match = UNRECOGNIZED_TAG_LINE_RE.match(body[cursor:line_end])
+        if not match:
+            return None
+        keyword_end = cursor + match.end("keyword")
+        separator_end = cursor + match.end("separator")
+        positions.append(
+            TagPosition(
+                _UnrecognizedTag(match.group("keyword")),
+                cursor,
+                keyword_end,
+                separator_end,
+                line_end,
+                line_end + 1,
+            )
+        )
+        cursor = line_end + 1
+    return positions or None
 
 
 # Utils ############################################################################################
@@ -301,14 +370,22 @@ class CiqMsg:
         groups_of_consecutive_tags = list(
             mit.split_when(get_all_tags_positions(body), lambda p, n: p.boundary_end < n.keyword_start)
         )
-        tags_positions_group = (
-            # Reject tags falling outside of the continuous tags block at the beginning of message's
-            # body - they aren't actually tags (eg. see the message of
-            # 081056dc00a27bccb55ccc3c6f230a3d5fd3f7e0)
-            groups_of_consecutive_tags[0]
-            if groups_of_consecutive_tags and groups_of_consecutive_tags[0][0].keyword_start == 0
-            else []
-        )
+        # Reject tags falling outside of the continuous tags block at the beginning of message's
+        # body - they aren't actually tags (eg. see the message of
+        # 081056dc00a27bccb55ccc3c6f230a3d5fd3f7e0).
+        # The block continues through gaps made only of unrecognized tag-shaped lines
+        # ('feature tools_hv', 'RFE: FUSE_IO_URING'): such a line separates recognized tags but
+        # is not prose, and ending the block at it would silently drop every recognized tag
+        # after it - above all the 'commit <sha>' anchor the PR checkers validate against.
+        tags_positions_group = []
+        if groups_of_consecutive_tags and groups_of_consecutive_tags[0][0].keyword_start == 0:
+            tags_positions_group = list(groups_of_consecutive_tags[0])
+            for group in groups_of_consecutive_tags[1:]:
+                gap = unrecognized_tag_positions(body, tags_positions_group[-1].boundary_end, group[0].keyword_start)
+                if gap is None:
+                    break
+                tags_positions_group += gap
+                tags_positions_group += group
         self._tags = [
             TagInstance(
                 p.tag,
@@ -468,6 +545,7 @@ __all__ = [
     "get_first_tag_position",
     "get_tag_positions",
     "get_all_tags_positions",
+    "unrecognized_tag_positions",
     # Core high-level functionality
     "CiqMsg",
     "DEFAULT_INDENT",
