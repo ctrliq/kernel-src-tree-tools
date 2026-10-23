@@ -48,6 +48,46 @@ def local_repo(tmp_path):
 # --- UpstreamRemotes ---
 
 
+def test_from_yaml_loads_packaged_file():
+    """upstream_sources.yaml is packaged under kt/data (shipped as package
+    data per pyproject [tool.setuptools.package-data]); from_yaml() must
+    resolve it relative to the package, not the repository root."""
+    from kt.ktlib import git_remote
+
+    assert git_remote.UPSTREAM_SOURCE_FILEPATH.parent.name == "data"
+    assert git_remote.UPSTREAM_SOURCE_FILEPATH.is_file()
+
+    remotes = UpstreamRemotes.from_yaml()
+
+    names = sorted(list(remotes.remotes))
+    assert names == ["arm64", "centos-stream-10", "centos-stream-9", "linux-stable"]
+    assert remotes.remotes["linux-stable"].url.startswith("https://git.kernel.org/")
+
+
+def test_from_yaml_loads_in_installed_layout(tmp_path, monkeypatch):
+    """A non-editable install puts the module in site-packages/kt/ktlib with
+    the yaml in site-packages/kt/data and no repo-root copy around; loading
+    git_remote from such a tree must still find the configuration."""
+    import importlib.util
+    import shutil
+
+    tools_root = Path(__file__).parent.parent.parent.parent
+    site_packages = tmp_path / "site-packages"
+    shutil.copytree(tools_root / "kt", site_packages / "kt")
+    # No repository root above the installed copy.
+    assert not (site_packages / "upstream_sources.yaml").exists()
+
+    module_path = site_packages / "kt" / "ktlib" / "git_remote.py"
+    spec = importlib.util.spec_from_file_location("kt.ktlib.git_remote_installed", module_path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.syspath_prepend(str(site_packages))
+    spec.loader.exec_module(module)
+
+    remotes = module.UpstreamRemotes.from_yaml()
+
+    assert sorted(list(remotes.remotes)) == ["arm64", "centos-stream-10", "centos-stream-9", "linux-stable"]
+
+
 def test_from_dict_builds_all_remotes():
     remotes = UpstreamRemotes.from_dict(data=UPSTREAM_SOURCES)
 

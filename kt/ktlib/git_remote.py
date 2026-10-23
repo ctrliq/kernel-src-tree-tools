@@ -6,7 +6,10 @@ from git import Repo
 from git.exc import GitCommandError
 from pathlib3x import Path
 
-UPSTREAM_SOURCE_FILEPATH = Path(__file__).parent.parent.parent.joinpath("upstream_sources.yaml")
+# Packaged under kt/data (mirrors kernels.py's data/kernels.yaml) so both an
+# editable checkout and an installed package (site-packages/kt/data/) find it;
+# pyproject [tool.setuptools.package-data] ships kt/data/*.yaml.
+UPSTREAM_SOURCE_FILEPATH = Path(__file__).parent.parent.joinpath("data/upstream_sources.yaml")
 
 
 def _sha_in_local_repo(repo_dir: Path, sha: str) -> bool:
