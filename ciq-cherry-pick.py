@@ -2,6 +2,7 @@ import argparse
 import copy
 import logging
 import os
+import re
 import subprocess
 import sys
 import traceback
@@ -72,12 +73,14 @@ class CherryPickCommand:
         if not commit_header.is_cve():
             return commit_header
 
-        # Multiple cve-family tags (cve + cve-bf/cve-pre) describe dependencies;
-        # renumbering via set_cve() would drop the dependency metadata, so leave
-        # the tags untouched.
-        cve_tags = [t for t in (commit_header.cve, commit_header.cve_bf, commit_header.cve_pre) if t]
-        if len(cve_tags) > 1:
-            print(f"Multiple cve tags {cve_tags}, not adapting the CVE number")
+        # Multiple CVEs (separate cve/cve-bf/cve-pre fields, repeated --ciq-tag
+        # entries, or comma-joined in one value) describe dependencies;
+        # renumbering via set_cve() would drop that metadata, so leave the
+        # tags untouched.  Count individual CVE numbers, not populated fields:
+        # '--ciq-tag "cve CVE-A, cve CVE-B"' accumulates into one field.
+        cves = commit_header.all_cves()
+        if len(cves) > 1:
+            print(f"Multiple cve tags {cves}, not adapting the CVE number")
             return commit_header
 
         origin_cve_number = commit_header.cve_number()
@@ -356,31 +359,65 @@ def resolve_ticket_alias(args: argparse.Namespace, parser: argparse.ArgumentPars
     args.ticket = None
 
 
-def from_argsparse_to_commit_header(args: argparse.Namespace) -> CommitHeader:
-    upstream_remotes = UpstreamRemotes.from_yaml()
-    if args.commit and args.commit != "-":
-        args.commit = CIQ_get_full_hash(repo=os.getcwd(), short_hash=args.commit)
+FULL_COMMIT_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 
-    if args.commit_source_sha and args.commit_source:
-        upstream_remotes.fetch_for_commit_source(
-            commit_source=args.commit_source, sha=args.commit_source_sha, repo_dir=Path(os.getcwd())
-        )
+
+def from_argsparse_to_commit_header(args: argparse.Namespace) -> CommitHeader:
+    if args.commit and args.commit != "-":
+        if FULL_COMMIT_SHA_RE.fullmatch(args.commit):
+            # A full mainline sha is provenance: it is recorded in the commit
+            # message even when --commit-source-sha selects the object to pick.
+            # Keep it verbatim so a checkout holding the source backport but
+            # not its mainline counterpart can still pick from the source.
+            pass
+        else:
+            try:
+                args.commit = CIQ_get_full_hash(repo=os.getcwd(), short_hash=args.commit)
+            except RuntimeError as e:
+                if args.commit_source_sha:
+                    raise RuntimeError(
+                        f"--commit {args.commit} cannot be expanded locally: {e}\n"
+                        "For an alternate-source pick pass the full 40-char mainline sha; "
+                        "it is stored as provenance without fetching the mainline object."
+                    ) from e
+                raise
+
+    if args.commit_source_sha:
+        if args.commit_source:
+            upstream_remotes = UpstreamRemotes.from_yaml()
+            upstream_remotes.fetch_for_commit_source(
+                commit_source=args.commit_source, sha=args.commit_source_sha, repo_dir=Path(os.getcwd())
+            )
         args.commit_source_sha = CIQ_get_full_hash(repo=os.getcwd(), short_hash=args.commit_source_sha)
 
-    args_dict = vars(args)
-    tags = []
-    if args.ciq_tag is not None:
-        tags = args.ciq_tag.split(",")  # TODO make it smarter maybe idk
+    # Only the header fields the CLI provides. Passing vars(args) wholesale would
+    # route flags like --jira-key into CommitHeader.extras and leak them into the
+    # commit message.
+    header_fields = {
+        "jira": args.jira,
+        "commit": args.commit,
+        "commit_source": args.commit_source,
+        "commit_source_sha": args.commit_source_sha,
+    }
 
-        for tag in tags:
-            name, value = tag.strip().split(" ", 1)
+    if args.ciq_tag is not None:
+        # TODO make it smarter maybe idk
+        for tag in args.ciq_tag.split(","):
+            parts = tag.strip().split(" ", 1)
+            if len(parts) != 2:
+                raise ValueError(f"Invalid --ciq-tag '{tag}', expected '<name> <value>'")
+            name, value = parts
             # Tag names are hyphenated (cve-pre, cve-bf, ...); CommitHeader
             # fields are underscored.
-            args_dict[name.replace("-", "_")] = value
+            key = name.replace("-", "_")
+            if key in header_fields and header_fields[key]:
+                # Repeated jira/cve-family tags accumulate instead of
+                # overwriting, so "cve CVE-1, cve CVE-2" keeps both values.
+                header_fields[key] = f"{header_fields[key]}, {value}"
+            else:
+                header_fields[key] = value
 
-    print(args)
-
-    return CommitHeader.from_dict(args_dict)
+    return CommitHeader.from_dict(header_fields)
 
 
 if __name__ == "__main__":
@@ -477,6 +514,8 @@ if __name__ == "__main__":
     cherry_pick_command = CherryPickCommand(args=args)
 
     commit_header = from_argsparse_to_commit_header(args)
+    if commit_header.extract_upstream_name_and_sha() == (None, None):
+        parser.error("nothing to cherry-pick: provide --commit/--sha, or --commit-source-sha")
     print(commit_header)
 
     try:

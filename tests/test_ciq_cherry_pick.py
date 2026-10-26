@@ -758,6 +758,47 @@ class TestUpdateJira:
 
 
 # ---------------------------------------------------------------------------
+# _adapt_cve_number_with_jira
+# ---------------------------------------------------------------------------
+
+
+class TestAdaptCveNumber:
+    """_adapt_cve_number_with_jira() must count individual CVEs, not fields."""
+
+    def test_repeated_cve_values_skip_adaptation(self, cherry_pick_env, monkeypatch):
+        """'--ciq-tag "cve CVE-A, cve CVE-B"' accumulates both CVEs into one
+        field; the field-count guard saw a single field, proceeded and
+        set_cve() discarded the second CVE."""
+        mod, _, _ = cherry_pick_env
+
+        cmd = mod.CherryPickCommand(args=make_args(vulns_dir="../vulns"))
+        header = CommitHeader(
+            jira="VULN-1",
+            cve="CVE-2026-1234, CVE-2026-5678",
+            commit="a" * 40,
+        )
+
+        monkeypatch.setattr(mod, "CIQ_find_matching_cve", lambda **kw: "CVE-2026-9999")
+
+        adapted = cmd._adapt_cve_number_with_jira(commit_header=header)
+
+        assert adapted is header
+        assert adapted.cve == "CVE-2026-1234, CVE-2026-5678"
+
+    def test_single_cve_adapts(self, cherry_pick_env, monkeypatch):
+        mod, _, _ = cherry_pick_env
+
+        cmd = mod.CherryPickCommand(args=make_args(vulns_dir="../vulns"))
+        header = CommitHeader(jira="VULN-1", cve="CVE-2026-1234", commit="a" * 40)
+
+        monkeypatch.setattr(mod, "CIQ_find_matching_cve", lambda **kw: "CVE-2026-9999")
+
+        adapted = cmd._adapt_cve_number_with_jira(commit_header=header)
+
+        assert adapted.cve == "CVE-2026-9999"
+
+
+# ---------------------------------------------------------------------------
 # from_argsparse_to_commit_header
 # ---------------------------------------------------------------------------
 
@@ -799,6 +840,52 @@ class TestFromArgsparseToCommitHeader:
         header = mod.from_argsparse_to_commit_header(args)
 
         assert header.commit == repo.head.commit.hexsha
+
+    def test_full_commit_sha_kept_verbatim_without_local_object(self, cherry_pick_env, monkeypatch):
+        """An alternate-source pick with both hashes: the mainline sha is
+        provenance only.  A checkout holding the source backport but not its
+        mainline counterpart must not fail on resolving the mainline object,
+        so a full 40-char --commit is kept verbatim."""
+        mod, repo, _ = cherry_pick_env
+
+        looked_up = []
+        real_lookup = mod.CIQ_get_full_hash
+
+        def tracking_lookup(repo=None, short_hash=None):
+            looked_up.append(short_hash)
+            return real_lookup(repo=repo, short_hash=short_hash)
+
+        monkeypatch.setattr(mod, "CIQ_get_full_hash", tracking_lookup)
+
+        missing_mainline_sha = "a" * 40  # not an object of the test repo
+        args = make_args(
+            commit=missing_mainline_sha, commit_source="centos-stream-9", commit_source_sha=repo.head.commit.hexsha
+        )
+        header = mod.from_argsparse_to_commit_header(args)
+
+        assert header.commit == missing_mainline_sha
+        # only the source sha is resolved; the mainline sha is never looked up
+        assert looked_up == [repo.head.commit.hexsha]
+        assert header.commit_source_sha == repo.head.commit.hexsha
+
+    def test_short_commit_sha_missing_with_source_sha_raises_actionable(self, cherry_pick_env):
+        """A short mainline sha that is not local cannot be provenance: ask
+        for the full sha with an actionable message instead of a raw git
+        error, when --commit-source-sha shows an alternate-source pick."""
+        mod, _, _ = cherry_pick_env
+
+        args = make_args(commit="abc123def", commit_source="centos-stream-9", commit_source_sha="b" * 40)
+        with pytest.raises(RuntimeError, match="full 40-char mainline sha"):
+            mod.from_argsparse_to_commit_header(args)
+
+    def test_short_commit_sha_missing_without_source_sha_keeps_git_error(self, cherry_pick_env):
+        """Without --commit-source-sha the mainline object is required for the
+        pick itself: the plain git failure propagates unchanged."""
+        mod, _, _ = cherry_pick_env
+
+        args = make_args(commit="abc123def")
+        with pytest.raises(RuntimeError, match="Git command failed"):
+            mod.from_argsparse_to_commit_header(args)
 
     def test_commit_source_sha_expanded_and_remote_fetched(self, cherry_pick_env, monkeypatch):
         mod, repo, _ = cherry_pick_env
