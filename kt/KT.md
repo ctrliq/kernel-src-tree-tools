@@ -171,8 +171,9 @@ common_repos:
 ```
 
 NOTE:
-Lts kernel and cbr reference `dist-git-tree-lts` and `dist-git-tree-cbr` that
-are taken from a local config file in `<config.base_dir>/.private_repos.yaml`
+Lts and cbr kernels use the public `dist-git-tree` by default. A kernel can be
+pointed at a private dist-git repo via `kernel_overrides` in
+`<config.base_path>/.private_repos.yaml` (see Setup above).
 
 A python dataclass KernelInfo that matches every kernel configuration is
 introduced in kt/ktlib/kernels.py. The dataclass contains the absolute
@@ -243,24 +244,23 @@ $ kt setup --help
 
 It prepares the working directory for later commands:
 
-It clones the common_repos from kernels.yaml file in the config.base_path
-directory.
-If config.base_path = ~/ciq, these will be created:
+It clones the common_repos from kernels.yaml and the private_repos from
+`<config.base_path>/.private_repos.yaml` into the config.base_path directory.
+Repos that already exist are updated instead.
+If config.base_path = ~/ciq, these will be created from common_repos:
 
 ~/ciq/kernel-src-tree
 
+~/ciq/dist-git-tree
+
 ~/ciq/dist-git-tree-fips
-
-~/ciq/dist-git-tree-cbr
-
-~/ciq/dit-git-tree-lts
 
 ~/ciq/kernel-src-tree-tools
 
-~/ciq/kernel-tools
+plus one directory per private_repos entry.
 
 If there's a repo that needs to be cloned relevant for any future command,
-this is when it should be cloned.
+this is when it should be cloned. Re-run `kt setup` to refresh all repos.
 
 ### kt checkout
 Prepares the working directory for a kernel.
@@ -278,7 +278,8 @@ The working directory location is based on configuration:
 They will point out to their root sources. Check kt setup for more info.
 They should be located in <config.base_path>.
 The worktrees reference the remote <branch> from kernels.yaml.
-The local branch is `{<user>}/<branch>`.
+The local branch is `{<user>}_<branch>`, or `{<user>}_<extra>_<branch>` if
+`--extra`/`-e <extra>` is used.
 
 If `--change-dir` or `-c` option is used, it will also go to the working
 directory of the kernel.
@@ -309,12 +310,12 @@ This is the working directory for this kernel:
 
 1. kernel-dist-git
 
-    This representes branch `{<user>}/lts9.2:origin/lts9.2`.
-    The source repo is ~/ciq/dist-git-tree-lts
+    This representes branch `{<user>}_el-9.2:origin/el-9.2`.
+    The source repo is ~/ciq/dist-git-tree
 
 2. kernel-src-tree
 
-    This representes branch `{<user>}/ciqlts9.2:origin/ciqlts9.2`
+    This representes branch `{<user>}_ciqlts9_2:origin/ciqlts9_2`
     The source repo is ~/ciq/kernel-src-tree
 
 ### kt vm
@@ -390,9 +391,18 @@ and then
 Manages the complete content release workflow for kernel packages. This command
 automates the process of preparing, building, and testing kernel releases.
 
-The command has three steps that can be run individually or all together:
+The command has three steps that can be run individually or all together.
+
+Prerequisites:
+- `<base_path>/kernel-tools` (provides mkdistgitdiff.py, used by --prepare) and
+  `<base_path>/mock-configs` (provides the mock configs, used by --build).
+  These are internal repos and are not part of kernels.yaml.
+- `kt checkout <kernel>` done for the kernel being released
 
 #### --prepare
+Releases whatever is on the local src branch (`{<user>}_<src_branch>`), so make
+sure it is up to date with the remote before running.
+
 Prepares the content release by:
 - Validating git user.name and user.email are configured
 - Running mkdistgitdiff.py to generate the staging branch and release files
@@ -412,7 +422,8 @@ Builds kernel RPMs by:
 Requirements:
 - mock must be installed
 - User must be in the mock group
-- DEPOT_USER and DEPOT_TOKEN environment variables must be set
+- DEPOT_USER and DEPOT_TOKEN environment variables must be set (not needed for cbr)
+- `<base_path>/mock-configs` must contain the mock config for the kernel
 
 #### --test
 Tests the built kernel by:
@@ -422,7 +433,8 @@ Tests the built kernel by:
 - Running kselftests using /usr/libexec/kselftests/run_kselftest.sh
 - Reporting number of tests passed
 
-Output logs:
+Output logs (in `<kernels_dir>/<kernel>/`, along with mkdistgitdiff.log,
+mock_buildsrpm.log and mock_build.log; RPMs are in build_files/):
 - install.log: RPM installation output
 - selftest-<kernel_version>.log: Kselftest results
 
