@@ -337,6 +337,23 @@ to type your root password multiple times when getting access to the vm:
 $ sudo usermod -a -G libvirt $(whoami)
 ```
 
+CentOS 7 vms (`os_variant: centos7` in kernels.yaml, i.e. cbr-7.9) mount
+`<config.base_path>` from the host over NFS at 192.168.122.1 instead of
+virtiofs. kt does not set up the export; without it the mount fails
+silently and `kt content-release --test` cannot find the RPMs. Export
+base_path to the libvirt network and allow NFS in the libvirt firewall zone.
+The export must be writable (`kt vm --test` builds and installs the kernel
+and kselftests in the shared source tree, partly under sudo), but use
+all_squash to your own uid/gid so that root in a vm writes as your user and
+never as root on the host:
+```
+$ echo "/home/<user>/ciq 192.168.122.0/24(rw,sync,all_squash,anonuid=$(id -u),anongid=$(id -g),no_subtree_check)" | sudo tee /etc/exports.d/kt.exports
+$ sudo systemctl enable --now nfs-server
+$ sudo exportfs -ra
+$ sudo firewall-cmd --permanent --zone=libvirt --add-service=nfs --add-service=mountd --add-service=rpc-bind
+$ sudo firewall-cmd --reload
+```
+
 #### Example:
 ```
 $ kt vm lts-9.2
