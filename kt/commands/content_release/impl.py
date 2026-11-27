@@ -43,8 +43,37 @@ SOURCE_DOWNLOAD_CONFIG = {
 }
 
 
+RELEASE_TAG_PREFIXES = ("ciq_kernel-", "fips_kernel-")
+
+
 class ContentRelease:
     """Manages the complete content release workflow for kernel packages."""
+
+    @classmethod
+    def _check_not_already_released(cls, src_path):
+        """
+        Refuse to prepare if the src HEAD already carries a release tag.
+
+        mkdistgitdiff.py collects commits from the last tag (git describe) to
+        HEAD. If HEAD is already tagged, e.g. because --prepare was run before,
+        that range is empty and a new release with no patches would still be
+        created and the version bumped.
+
+        Args:
+            src_path: Path to the kernel-src-tree worktree
+
+        Raises:
+            RuntimeError: If HEAD already has a release tag
+        """
+        tags = Repo(src_path).git.tag("--points-at", "HEAD").split()
+        release_tags = [t for t in tags if t.startswith(RELEASE_TAG_PREFIXES)]
+        if release_tags:
+            raise RuntimeError(
+                f"HEAD of {src_path} is already tagged as {', '.join(release_tags)}, so there are no new "
+                f"commits to release.\n"
+                f"If you are redoing a release that was never pushed, delete the tag first:\n"
+                + "".join(f"  git -C {src_path} tag -d {t}\n" for t in release_tags)
+            )
 
     @classmethod
     def prepare(cls, kernel_workspace: str):
@@ -91,6 +120,8 @@ class ContentRelease:
             )
 
         logging.info(f"Git config validated: user.name='{user_name}', user.email='{user_email}'")
+
+        cls._check_not_already_released(kernel_workspace_obj.src_worktree.folder)
 
         # Run mkdistgitdiff.py
         mkdistgitdiff_script = config.base_path / "kernel-tools" / "mkdistgitdiff.py"
