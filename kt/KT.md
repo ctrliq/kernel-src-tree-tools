@@ -422,6 +422,8 @@ sure it is up to date with the remote before running.
 
 Prepares the content release by:
 - Validating git user.name and user.email are configured
+- Refusing to run if the src HEAD already has a release tag (nothing new to
+  release, e.g. --prepare was already run; delete the local tag to redo it)
 - Running mkdistgitdiff.py to generate the staging branch and release files
 - Checking out the staging branch {automation_tmp}_<src_branch>
 - Creating and displaying the new release tag
