@@ -431,6 +431,8 @@ Builds kernel RPMs by:
 - Verifying mock is installed and user is in mock group
 - Checking DEPOT_USER and DEPOT_TOKEN environment variables are set
 - Creating a temporary mock config with depot credentials
+- Moving artifacts of a previous build to build_files.prev (replacing an older
+  build_files.prev) so build_files only contains the new build
 - Downloading sources using getsrc.sh
 - Building SRPM with mock
 - Building binary RPMs from the SRPM

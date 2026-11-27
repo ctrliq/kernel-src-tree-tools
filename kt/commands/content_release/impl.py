@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import shutil
 import sys
 
 from git import GitCommandError, Repo
@@ -243,9 +244,8 @@ class ContentRelease:
         # Prepare mock configuration
         mock_config = Mock.prepare_config(kernel_workspace, kernel_workspace_obj, config)
 
-        # Create build_files directory
-        build_files_dir = kernel_workspace_obj.folder / "build_files"
-        build_files_dir.mkdir(exist_ok=True)
+        # Create an empty build_files directory
+        build_files_dir = cls._fresh_build_files_dir(kernel_workspace_obj.folder)
         if not build_files_dir.exists():
             raise RuntimeError(f"Failed to create build_files directory: {build_files_dir}")
         logging.info(f"Build files directory: {build_files_dir}")
@@ -285,6 +285,35 @@ class ContentRelease:
         mock_config.cleanup()
 
         logging.info("Build step completed")
+
+    @classmethod
+    def _fresh_build_files_dir(cls, workspace_folder):
+        """
+        Return an empty build_files directory for a new build.
+
+        The SRPM is picked by globbing build_files and --test installs every
+        RPM found there, so artifacts left from an earlier build (e.g. of the
+        previous version) could be built or installed instead of the new ones.
+        mock also appends to the logs in its resultdir. A non-empty
+        build_files is therefore moved to build_files.prev, replacing any
+        older build_files.prev.
+
+        Args:
+            workspace_folder: The kernel workspace folder
+
+        Returns:
+            Path to the empty build_files directory
+        """
+        build_files_dir = workspace_folder / "build_files"
+        if build_files_dir.exists() and any(build_files_dir.iterdir()):
+            prev_dir = workspace_folder / "build_files.prev"
+            if prev_dir.exists():
+                logging.info(f"Removing {prev_dir}")
+                shutil.rmtree(prev_dir)
+            logging.info(f"Moving previous build artifacts to {prev_dir}")
+            build_files_dir.rename(prev_dir)
+        build_files_dir.mkdir(exist_ok=True)
+        return build_files_dir
 
     @classmethod
     def test(cls, kernel_workspace: str):
