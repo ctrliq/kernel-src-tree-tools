@@ -37,6 +37,7 @@ install_kselftest_deps_8() {
     libcap-devel \
     libcap-ng-devel \
     libmnl-devel \
+    libmount-devel \
     libreswan \
     libubsan \
     llvm \
@@ -51,6 +52,7 @@ install_kselftest_deps_8() {
     perf \
     popt-devel \
     python3 \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
@@ -60,18 +62,17 @@ install_kselftest_deps_8() {
     wget
 
     # Not available on all 8.x minor releases
-    sudo dnf -y install --enablerepo=devel \
+    sudo dnf -y install --skip-broken --enablerepo=devel \
     fuse-devel \
     gcc-toolset-13-libasan-devel \
     glibc-static \
-    kernel-selftests-internal \
     || echo "Optional packages not available or install failed; continuing."
 
     pip3 install --user \
     jsonschema \
     netaddr \
     packaging \
-    pyftpdlib \
+    'pyftpdlib<2.2' \
     pyparsing \
     pytest \
     pyyaml \
@@ -110,12 +111,12 @@ install_kselftest_deps_9() {
     ipvsadm \
     jq \
     kernel-devel \
-    kernel-selftests-internal \
     kernel-tools \
     libasan \
     libcap-devel \
     libcap-ng-devel \
     libmnl-devel \
+    libmount-devel \
     libreswan \
     libubsan \
     llvm \
@@ -129,6 +130,7 @@ install_kselftest_deps_9() {
     packetdrill \
     perf \
     popt-devel \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
@@ -138,7 +140,7 @@ install_kselftest_deps_9() {
     wget
 
     # Not available on all 9.x minor releases
-    sudo dnf -y install --enablerepo=crb,devel \
+    sudo dnf -y install --skip-broken --enablerepo=crb,devel \
     VirtualGL \
     gcc-toolset-13-libasan-devel \
     virtme-ng \
@@ -186,13 +188,13 @@ install_kselftest_deps_10() {
     ipvsadm \
     jq \
     kernel-devel \
-    kernel-selftests-internal \
     kernel-tools \
     libasan \
     libasan-static \
     libcap-devel \
     libcap-ng-devel \
     libmnl-devel \
+    libmount-devel \
     libreswan \
     libubsan \
     llvm \
@@ -206,6 +208,7 @@ install_kselftest_deps_10() {
     packetdrill \
     perf \
     popt-devel \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
