@@ -11,30 +11,45 @@ if [ ! -f .config ] ; then
     exit 1
 fi
 
-if [ $# -eq 1 ] ; then
-    runs=$1
-else
-    runs=1
-fi
+usage() {
+    echo "Usage: $0 [-v|--verbose] [runs]"
+    echo "  -v, --verbose  print full build and kselftest output"
+    echo "                 (logs are always written to $KSELFTEST_LOG_DIR as well)"
+}
+
+verbose=0
+runs=1
+
+while [ $# -gt 0 ] ; do
+    case $1 in
+        -v|--verbose) verbose=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage; exit 1 ;;
+        *) runs=$1 ;;
+    esac
+    shift
+done
 
 run_kselftest() {
     mkdir -p "$KSELFTEST_LOG_DIR"
-    pushd tools/bpf/bpftool
-    make -j$(nproc)
-    popd
 
-    make -j$(nproc) samples/bpf/
+    make -C tools/bpf/bpftool -j$(nproc) V=$verbose
+
+    make -j$(nproc) V=$verbose samples/bpf/
 
     BPFTOOL=$(pwd)/tools/bpf/bpftool/bpftool
     KSELFTEST_PATH=/var/kselftests
 
-    pushd tools/testing/selftests
-
-    make -j$(nproc) SKIP_TARGETS="$SKIP_TARGETS" INSTALL_PATH="$KSELFTEST_PATH" install
-    popd
+    make -C tools/testing/selftests -j$(nproc) V=$verbose FORCE_TARGETS=1 SKIP_TARGETS="$SKIP_TARGETS" INSTALL_PATH="$KSELFTEST_PATH" install
 
     for run in $(seq 1 $runs) ; do
-        "$KSELFTEST_PATH/run_kselftest.sh" | tee "$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
+        log="$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
+        if [ $verbose -eq 1 ] ; then
+            "$KSELFTEST_PATH/run_kselftest.sh" | tee "$log"
+        else
+            "$KSELFTEST_PATH/run_kselftest.sh" --summary || true
+            mv "$KSELFTEST_PATH/output.log" "$log"
+        fi
     done
 }
 
