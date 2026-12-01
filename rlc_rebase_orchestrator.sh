@@ -532,10 +532,8 @@ fi
 
 # Get the latest resf_kernel tag from the base branch
 # Tags look like: resf_kernel-6.12.0-124.28.1.el10_1
-LATEST_RESF_TAG=$(git log "$TAG_REF" --oneline --decorate 2>/dev/null | \
-    grep -oE "tag: resf_kernel-[^,)]*" | \
-    head -1 | \
-    sed 's/tag: resf_kernel-//')
+LATEST_RESF_TAG=$(git describe --tags --match "resf_kernel-*" "$TAG_REF" 2>/dev/null | \
+    sed -E 's/^resf_kernel-//; s/-[0-9]+-g[0-9a-f]+$//')
 
 if [ -n "$LATEST_RESF_TAG" ]; then
     NEW_KERNEL_RELEASE="$LATEST_RESF_TAG"
