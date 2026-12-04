@@ -788,6 +788,7 @@ if [ "$SKIP_VM" = false ]; then
         if [ "$BUILD_ONLY" = false ]; then
             log_info "Running kselftests..."
             if [ "$DRY_RUN" = false ]; then
+		ssh -o StrictHostKeyChecking=no "$VMIP" "sudo mkdir -p /var/kselftests && sudo chown maple:maple /var/kselftests";
                 ssh -o StrictHostKeyChecking=no "$VMIP" "cd /mnt/code/kernel-src-tree-build && ../kernel-src-tree-tools/kernel_kselftest.sh" 2>&1 | tee -a "$LOGFILE"
                 log_success "Kselftests completed"
                 save_state "tested"
