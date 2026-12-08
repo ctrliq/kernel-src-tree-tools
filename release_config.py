@@ -25,6 +25,7 @@ jira_field_map = {
 
 # Product to branch mapping
 release_map = {
+    "lts-10.2": {"src_git_branch": "ciqlts10_2", "dist_git_branch": "lts102-10", "mock_config": "rocky-lts102"},
     "lts-9.6": {"src_git_branch": "ciqlts9_6", "dist_git_branch": "lts96-9", "mock_config": "rocky-lts96"},
     "lts-9.4": {"src_git_branch": "ciqlts9_4", "dist_git_branch": "lts94-9", "mock_config": "rocky-lts94"},
     "lts-9.2": {"src_git_branch": "ciqlts9_2", "dist_git_branch": "lts92-9", "mock_config": "rocky-lts92"},

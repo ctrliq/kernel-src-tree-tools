@@ -43,6 +43,7 @@ STATIC_BRANCHES=(
     "ciqlts9_2"
     "ciqlts9_4"
     "ciqlts9_6"
+    "ciqlts10_2"
     "ciq-6.12.y"
     "ciq-6.18.y"
 )
@@ -99,6 +100,7 @@ branch_label() {
         ciqlts9_2)    echo "LTS 9.2";;
         ciqlts9_4)    echo "LTS 9.4";;
         ciqlts9_6)    echo "LTS 9.6";;
+        ciqlts10_2)    echo "LTS 10.2";;
         ciq-6.12.y)   echo "CLK 6.12";;
         ciq-6.18.y)   echo "CLK 6.18";;
         rlc-8/*)      echo "RLC 8 (${branch#rlc-8/})";;
