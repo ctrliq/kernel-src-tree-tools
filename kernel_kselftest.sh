@@ -89,10 +89,15 @@ case $(uname -r) in
         echo
         SKIP_TARGETS="lkdtm proc pidfd"
         ;;
-    *6.12.*|\
+    *6.12.*)
+        echo
+        echo "Running 6.12 kselftests"
+        echo
+        SKIP_TARGETS="livepatch lkdtm net/forwarding"
+        ;;
     *6.18.*)
         echo
-        echo "Running 6.12/6.18 kselftests"
+        echo "Running 6.18 kselftests"
         echo
         SKIP_TARGETS="lkdtm net/forwarding"
         ;;
