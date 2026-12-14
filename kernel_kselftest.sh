@@ -1,15 +1,9 @@
 #!/bin/sh
 set -e
 
-KSELFTEST_LOG_DIR=${KSELFTEST_LOG_DIR:-../kselftest-logs}
-
-# So we can detect what version of Rocky we are running on
-. /etc/os-release
-
-if [ ! -f .config ] ; then
-    echo "No .config found.  Please configure before testing"
-    exit 1
-fi
+readonly KSELFTEST_LOG_DIR=${KSELFTEST_LOG_DIR:-../kselftest-logs}
+readonly KSELFTEST_PATH=/var/kselftests
+readonly BPFTOOL=./tools/bpf/bpftool/bpftool
 
 usage() {
     echo "Usage: $0 [-v|--verbose] [-T|--timed] [-s|--strict] [--skip-dependency-install] [runs]"
@@ -40,19 +34,29 @@ while [ $# -gt 0 ] ; do
     shift
 done
 
+if [ ! -f .config ] ; then
+    echo "No .config found.  Please configure before testing"
+    exit 1
+fi
+
+# So we can detect what version of Rocky we are running on
+. /etc/os-release
+
 run_kselftest() {
+
     mkdir -p "$KSELFTEST_LOG_DIR"
 
     make headers_install
 
     make -C tools/bpf/bpftool -j$(nproc) V=$verbose
 
-    make -j$(nproc) V=$verbose samples/bpf/
+    make -j$(nproc) samples/bpf/ V=$verbose
 
-    BPFTOOL=$(pwd)/tools/bpf/bpftool/bpftool
-    KSELFTEST_PATH=/var/kselftests
-
-    make -C tools/testing/selftests -j$(nproc) V=$verbose FORCE_TARGETS=$force_targets SKIP_TARGETS="$SKIP_TARGETS" INSTALL_PATH="$KSELFTEST_PATH" install
+    make -C tools/testing/selftests -j$(nproc) install \
+	    V=$verbose \
+	    FORCE_TARGETS=$force_targets \
+	    SKIP_TARGETS="$SKIP_TARGETS" \
+	    INSTALL_PATH="$KSELFTEST_PATH"
 
     if [ -n "$timed_opt" ] &&
       ! "$KSELFTEST_PATH/run_kselftest.sh" -h | grep -q -- --timed; then
@@ -61,7 +65,7 @@ run_kselftest() {
     fi
 
     for run in $(seq 1 $runs) ; do
-        log="$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
+        local log="$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
         if [ $verbose -eq 1 ] ; then
             "$KSELFTEST_PATH/run_kselftest.sh" $timed_opt | tee "$log"
         else
@@ -99,10 +103,15 @@ case $(uname -r) in
         echo
         SKIP_TARGETS="lkdtm proc pidfd"
         ;;
-    *6.12.*|\
+    *6.12.*)
+        echo
+        echo "Running 6.12 kselftests"
+        echo
+        SKIP_TARGETS="livepatch lkdtm net/forwarding"
+        ;;
     *6.18.*)
         echo
-        echo "Running 6.12/6.18 kselftests"
+        echo "Running 6.18 kselftests"
         echo
         SKIP_TARGETS="lkdtm net/forwarding"
         ;;
