@@ -1,45 +1,78 @@
 #!/bin/sh
 set -e
 
-KSELFTEST_LOG_DIR=${KSELFTEST_LOG_DIR:-../kselftest-logs}
+readonly KSELFTEST_LOG_DIR=${KSELFTEST_LOG_DIR:-../kselftest-logs}
+readonly KSELFTEST_PATH=/var/kselftests
+readonly BPFTOOL=./tools/bpf/bpftool/bpftool
 
-# So we can detect what version of Rocky we are running on
-. /etc/os-release
+usage() {
+    echo "Usage: $0 [-v|--verbose] [-T|--timed] [-s|--strict] [--skip-dependency-install] [runs]"
+    echo "  -v, --verbose  print full build and kselftest output"
+    echo "                 (logs are always written to $KSELFTEST_LOG_DIR as well)"
+    echo "  -T, --timed    print the time spent on each test"
+    echo "  -s, --strict   fail if any selftest target fails to build (FORCE_TARGETS=1)"
+    echo "  --skip-dependency-install"
+    echo "                 do not run kernel_install_dep.sh before building"
+}
+
+verbose=0
+timed_opt=
+force_targets=
+skip_deps=0
+runs=1
+
+while [ $# -gt 0 ] ; do
+    case $1 in
+        -v|--verbose) verbose=1 ;;
+        -T|--timed) timed_opt=--timed ;;
+        -s|--strict) force_targets=1 ;;
+        --skip-dependency-install) skip_deps=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage; exit 1 ;;
+        *) runs=$1 ;;
+    esac
+    shift
+done
 
 if [ ! -f .config ] ; then
     echo "No .config found.  Please configure before testing"
     exit 1
 fi
 
-if [ $# -eq 1 ] ; then
-    runs=$1
-else
-    runs=1
-fi
+# So we can detect what version of Rocky we are running on
+. /etc/os-release
 
 run_kselftest() {
+
     mkdir -p "$KSELFTEST_LOG_DIR"
-    pushd tools/bpf/bpftool
-    make -j$(nproc)
-    popd
 
-    make -j$(nproc) samples/bpf/
+    make headers_install
 
-    BPFTOOL=$(pwd)/tools/bpf/bpftool/bpftool
-    KSELFTEST_PATH=/var/kselftests
+    make -C tools/bpf/bpftool -j$(nproc) V=$verbose
 
-    pushd tools/testing/selftests
+    make -j$(nproc) samples/bpf/ V=$verbose
 
-    make -j$(nproc) SKIP_TARGETS="$SKIP_TARGETS" INSTALL_PATH="$KSELFTEST_PATH" install
-    popd
+    make -C tools/testing/selftests -j$(nproc) install \
+	    V=$verbose \
+	    FORCE_TARGETS=$force_targets \
+	    SKIP_TARGETS="$SKIP_TARGETS" \
+	    INSTALL_PATH="$KSELFTEST_PATH"
 
     for run in $(seq 1 $runs) ; do
-        "$KSELFTEST_PATH/run_kselftest.sh" | tee "$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
+        local log="$KSELFTEST_LOG_DIR/selftest-$(uname -r)-$run.log"
+        if [ $verbose -eq 1 ] ; then
+            "$KSELFTEST_PATH/run_kselftest.sh" $timed_opt | tee "$log"
+        else
+            "$KSELFTEST_PATH/run_kselftest.sh" --summary $timed_opt || true
+            mv "$KSELFTEST_PATH/output.log" "$log"
+        fi
     done
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-"$SCRIPT_DIR/kernel_install_dep.sh"
+if [ $skip_deps -eq 0 ] ; then
+    "$SCRIPT_DIR/kernel_install_dep.sh"
+fi
 
 case $(uname -r) in
     *3.10.0*)
@@ -60,10 +93,15 @@ case $(uname -r) in
         echo
         SKIP_TARGETS="lkdtm proc pidfd"
         ;;
-    *6.12.*|\
+    *6.12.*)
+        echo
+        echo "Running 6.12 kselftests"
+        echo
+        SKIP_TARGETS="lkdtm net/forwarding"
+        ;;
     *6.18.*)
         echo
-        echo "Running 6.12/6.18 kselftests"
+        echo "Running 6.18 kselftests"
         echo
         SKIP_TARGETS="lkdtm net/forwarding"
         ;;
@@ -73,5 +111,10 @@ case $(uname -r) in
         exit 1
         ;;
 esac
+
+if ! grep -q '^CONFIG_LIVEPATCH=y' .config ; then
+    echo "CONFIG_LIVEPATCH is not enabled in .config, skipping livepatch kselftests"
+    SKIP_TARGETS="$SKIP_TARGETS livepatch"
+fi
 
 run_kselftest

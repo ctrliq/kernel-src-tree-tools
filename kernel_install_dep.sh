@@ -4,6 +4,14 @@ set -e
 # So we can detect what version of Rocky we are running on
 . /etc/os-release
 
+# - libnl3-devel, mbedtls-devel (EPEL) are needed for net/ovpn selftests (ovpn-cli)
+# - vim-common is needed for xxd which is used by some tests
+# - libgcc.i686 and glibc-devel.i686 are needed for 32-bit tests on Rocky 8 and 9
+#   (tools were removed in 10)
+# - lld is needed because of 3e6fe5ce4d48 ("libbpf: Fix internal USDT address
+#   translation logic for shared libraries") which needs the clang linker
+# - libasan-static is required for gcc builds
+
 install_kselftest_deps_8() {
     echo
     echo "Installing kselftest deps for Rocky 8"
@@ -26,6 +34,7 @@ install_kselftest_deps_8() {
     ethtool \
     fuse \
     glibc \
+    glibc-devel.i686 \
     iperf3 \
     iptables \
     iputils \
@@ -36,7 +45,9 @@ install_kselftest_deps_8() {
     libasan \
     libcap-devel \
     libcap-ng-devel \
+    libgcc.i686 \
     libmnl-devel \
+    libmount-devel \
     libreswan \
     libubsan \
     llvm \
@@ -51,6 +62,7 @@ install_kselftest_deps_8() {
     perf \
     popt-devel \
     python3 \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
@@ -60,18 +72,18 @@ install_kselftest_deps_8() {
     wget
 
     # Not available on all 8.x minor releases
-    sudo dnf -y install --enablerepo=devel \
+    sudo dnf -y install --skip-broken --enablerepo=devel \
     fuse-devel \
     gcc-toolset-13-libasan-devel \
     glibc-static \
-    kernel-selftests-internal \
+    glibc-static.i686 \
     || echo "Optional packages not available or install failed; continuing."
 
     pip3 install --user \
     jsonschema \
     netaddr \
     packaging \
-    pyftpdlib \
+    'pyftpdlib<2.2' \
     pyparsing \
     pytest \
     pyyaml \
@@ -103,22 +115,29 @@ install_kselftest_deps_9() {
     fuse \
     fuse-devel \
     glibc \
+    glibc-devel.i686 \
     glibc-static \
+    glibc-static.i686 \
     iperf3 \
     iptables \
     iputils \
     ipvsadm \
     jq \
     kernel-devel \
-    kernel-selftests-internal \
     kernel-tools \
     libasan \
+    libasan-static \
     libcap-devel \
     libcap-ng-devel \
+    libgcc.i686 \
     libmnl-devel \
+    libmount-devel \
+    libnl3-devel \
     libreswan \
     libubsan \
+    lld \
     llvm \
+    mbedtls-devel \
     ncurses-devel \
     net-tools \
     netsniff-ng \
@@ -129,18 +148,20 @@ install_kselftest_deps_9() {
     packetdrill \
     perf \
     popt-devel \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
     tcpdump \
     teamd \
     traceroute \
-    wget
+    wget \
+    vim-common
 
     # Not available on all 9.x minor releases
-    sudo dnf -y install --enablerepo=crb,devel \
+    sudo dnf -y install --skip-broken --enablerepo=crb,devel \
     VirtualGL \
-    gcc-toolset-13-libasan-devel \
+    liburing-devel \
     virtme-ng \
     || echo "Optional packages not available or install failed; continuing."
 
@@ -172,12 +193,13 @@ install_kselftest_deps_10() {
     clang \
     conntrack-tools \
     curl \
-    dropwatch \
     dwarves \
     e2fsprogs \
     ethtool \
     fuse \
     fuse-devel \
+    fuse3 \
+    fuse3-devel \
     glibc \
     glibc-static \
     iperf3 \
@@ -186,16 +208,20 @@ install_kselftest_deps_10() {
     ipvsadm \
     jq \
     kernel-devel \
-    kernel-selftests-internal \
     kernel-tools \
     libasan \
     libasan-static \
     libcap-devel \
     libcap-ng-devel \
     libmnl-devel \
+    libmount-devel \
+    libnl3-devel \
     libreswan \
     libubsan \
+    liburing-devel \
+    lld \
     llvm \
+    mbedtls-devel \
     ncurses-devel \
     net-tools \
     netsniff-ng \
@@ -206,14 +232,16 @@ install_kselftest_deps_10() {
     packetdrill \
     perf \
     popt-devel \
+    python3-docutils \
     python3-pip \
     rsync \
     socat \
     tcpdump \
-    teamd \
     traceroute \
     virtme-ng \
-    wget
+    wget \
+    vim-common
+
 
     pip3 install --user \
     jsonschema \
