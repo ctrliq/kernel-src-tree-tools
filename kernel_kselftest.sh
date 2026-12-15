@@ -97,7 +97,7 @@ case $(uname -r) in
         echo
         echo "Running 6.12 kselftests"
         echo
-        SKIP_TARGETS="livepatch lkdtm net/forwarding"
+        SKIP_TARGETS="lkdtm net/forwarding"
         ;;
     *6.18.*)
         echo
@@ -111,5 +111,10 @@ case $(uname -r) in
         exit 1
         ;;
 esac
+
+if ! grep -q '^CONFIG_LIVEPATCH=y' .config ; then
+    echo "CONFIG_LIVEPATCH is not enabled in .config, skipping livepatch kselftests"
+    SKIP_TARGETS="$SKIP_TARGETS livepatch"
+fi
 
 run_kselftest
