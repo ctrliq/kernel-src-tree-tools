@@ -2,10 +2,9 @@ import os
 import sys
 from enum import Enum
 import logging
-import more_itertools as mit
 import re
 import textwrap
-from typing import List, Tuple, Optional, Dict
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple, TypeVar
 
 DEFAULT_LOGLEVEL = "INFO"
 
@@ -16,6 +15,28 @@ logger.setLevel(LOGLEVEL)
 log_handler = logging.StreamHandler()
 log_handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(funcName)s: %(message)s"))
 logger.addHandler(log_handler)
+
+
+# Iteration helpers ################################################################################
+# Stdlib-only, so importing ciq_tag (and kt.ktlib.commit_header) needs no third-party packages.
+# jira_pr_check.py runs in an environment that only has `jira` installed.
+
+T = TypeVar("T")
+
+
+def _split_when(items: Iterable[T], pred: Callable[[T, T], bool]) -> Iterator[List[T]]:
+    """Split items into runs, starting a new run between neighbours p, n when pred(p, n) is true.
+
+    Same as more_itertools.split_when (without maxsplit). Empty input yields nothing.
+    """
+    run: List[T] = []
+    for item in items:
+        if run and pred(run[-1], item):
+            yield run
+            run = []
+        run.append(item)
+    if run:
+        yield run
 
 
 def basic_regex_seeker(regex):
@@ -108,7 +129,7 @@ class CiqTag(Enum):
 
     @classmethod
     def get_by_arg_name(cls, arg_name: str):
-        return mit.first_true(cls, pred=lambda elem: elem.arg_name == arg_name, default=None)
+        return next((elem for elem in cls if elem.arg_name == arg_name), None)
 
     def get_keywords_dict(self):
         return {k: self for k in self.keywords}
@@ -373,7 +394,7 @@ class CiqMsg:
             raise ValueError("message cannot be None")
         self._message_subject, body = split_subject_body(message)
         groups_of_consecutive_tags = list(
-            mit.split_when(get_all_tags_positions(body), lambda p, n: p.boundary_end < n.keyword_start)
+            _split_when(get_all_tags_positions(body), lambda p, n: p.boundary_end < n.keyword_start)
         )
         # Reject tags falling outside of the continuous tags block at the beginning of message's
         # body - they aren't actually tags (eg. see the message of
@@ -419,8 +440,10 @@ class CiqMsg:
         return "\n" if self._tags and not self._tags[-1]._tag_type.multiline else ""
 
     def tags_dict(self) -> Dict[CiqTag, List[Tuple[int, TagInstance]]]:
-        buckets = mit.bucket(enumerate(self._tags), lambda index_tag: index_tag[1]._tag_type)
-        return {tag: list(buckets[tag]) for tag in buckets}
+        result: Dict[CiqTag, List[Tuple[int, TagInstance]]] = {}
+        for index, tag_inst in enumerate(self._tags):
+            result.setdefault(tag_inst._tag_type, []).append((index, tag_inst))
+        return result
 
     def get_indexed_tag_inst(self, tag: CiqTag, index: int = 0) -> Tuple[int, TagInstance]:
         return self._tags_dict[tag][index] if tag in self._tags_dict and index < len(self._tags_dict[tag]) else None
@@ -481,10 +504,13 @@ class CiqMsg:
         # later in the CiqTag enum dictating the order in which properties are expected to occur
         # in a message. The inserted_tag will be inserted right before it, if it exists, or right after
         # the last existing property, if any exists, or at the beginning of the message body otherwise.
-        first_greater = mit.first_true(
-            range(len(self._tags)),
-            pred=lambda i: inserted_tag.get_order_num() < self._tags[i]._tag_type.get_order_num(),
-            default=len(self._tags),
+        first_greater = next(
+            (
+                i
+                for i, tag_inst in enumerate(self._tags)
+                if inserted_tag.get_order_num() < tag_inst._tag_type.get_order_num()
+            ),
+            len(self._tags),
         )
         self._tags.insert(
             first_greater,
