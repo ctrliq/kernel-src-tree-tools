@@ -596,3 +596,284 @@ class TestUpdateJira:
         jira = MagicMock()
         mod.update_jira_failure(jira_instance=jira, ticket_key=None, jira_dry_run=False)
         jira.update_labels.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Alternate commit sources (--commit-source / --commit-source-sha)
+# ---------------------------------------------------------------------------
+
+
+def _write_source_merge_msg(mod):
+    with open(mod.MERGE_MSG, "w") as f:
+        f.writelines(
+            [
+                "auth: reject invalid authsize\n",
+                "\n",
+                "Body text.\n",
+                "\n",
+                "\tSigned-off-by: Yucheng Lu <kanolyc@gmail.com>\n",
+            ]
+        )
+
+
+class TestManageCommitMessageSource:
+    def test_source_pick_records_provenance_and_dash_commit(self, cherry_pick_env):
+        """A source-only pick records 'commit -' (no mainline counterpart)
+        plus the commit-source/commit-source-sha provenance tags, and must
+        NOT record the picked source sha on the 'commit' line: that line is
+        the mainline anchor the PR checkers validate against."""
+        mod, repo, tmp_path = cherry_pick_env
+
+        commit = _create_upstream_commit(
+            repo,
+            tmp_path,
+            msg="auth: reject invalid authsize\n",
+            file_content="// fixed\nint qfq_init(void) { return 1; }\n",
+            author_name="Yucheng Lu",
+            author_email="kanolyc@gmail.com",
+        )
+        _write_source_merge_msg(mod)
+
+        mod.manage_commit_message(
+            full_sha=commit.hexsha,
+            ciq_tags=["cve-bf CVE-2026-31431"],
+            jira_ticket="VULN-181881",
+            commit_successful=True,
+            commit_source_tags=["commit-source centos-stream-9", f"commit-source-sha {commit.hexsha}"],
+            commit_value="-",
+        )
+
+        result = self._read(mod)
+        assert "commit -\n" in result
+        assert "commit-source centos-stream-9\n" in result
+        assert f"commit-source-sha {commit.hexsha}\n" in result
+        assert "commit-author Yucheng Lu <kanolyc@gmail.com>\n" in result
+        # the source sha is provenance, not the mainline anchor
+        assert f"commit {commit.hexsha}\n" not in result
+
+    def test_source_pick_with_mainline_counterpart(self, cherry_pick_env):
+        """When the mainline counterpart is known it stays on the 'commit'
+        line and the picked source sha only appears as commit-source-sha."""
+        mod, repo, tmp_path = cherry_pick_env
+
+        commit = _create_upstream_commit(
+            repo,
+            tmp_path,
+            msg="stable: fix something\n",
+            file_content="// fixed\nint qfq_init(void) { return 1; }\n",
+            author_name="Stable Author",
+            author_email="stable@example.com",
+        )
+        _write_source_merge_msg(mod)
+        mainline_sha = "a" * 40
+
+        mod.manage_commit_message(
+            full_sha=commit.hexsha,
+            ciq_tags=[],
+            jira_ticket="VULN-1",
+            commit_successful=True,
+            commit_source_tags=["commit-source linux-6.12.y", f"commit-source-sha {commit.hexsha}"],
+            commit_value=mainline_sha,
+        )
+
+        result = self._read(mod)
+        assert f"commit {mainline_sha}\n" in result
+        assert f"commit-source-sha {commit.hexsha}\n" in result
+        assert f"commit {commit.hexsha}\n" not in result
+
+    def test_default_commit_value_is_pick_sha(self, cherry_pick_env):
+        """Without source parameters the behavior is unchanged: the picked
+        sha is the 'commit' line (mainline pick)."""
+        mod, repo, tmp_path = cherry_pick_env
+
+        commit = _create_upstream_commit(
+            repo,
+            tmp_path,
+            msg="plain: fix\n",
+            file_content="// fixed\n",
+            author_name="Author",
+            author_email="author@example.com",
+        )
+        _write_source_merge_msg(mod)
+
+        mod.manage_commit_message(full_sha=commit.hexsha, ciq_tags=[], jira_ticket=None, commit_successful=True)
+
+        result = self._read(mod)
+        assert f"commit {commit.hexsha}\n" in result
+        assert "commit-source" not in result
+
+    @staticmethod
+    def _read(mod):
+        with open(mod.MERGE_MSG) as f:
+            return f.read()
+
+
+class TestCherryPickSource:
+    def test_source_pick_end_to_end(self, cherry_pick_env):
+        """cherry_pick() with source parameters produces a commit carrying
+        the provenance header and the picked content."""
+        mod, repo, tmp_path = cherry_pick_env
+
+        commit = _create_upstream_commit(
+            repo,
+            tmp_path,
+            msg="net: fix the thing\n\nBody.\n\nSigned-off-by: Src Author <src@example.com>\n",
+            file_content="// QFQ scheduler\nint qfq_init(void) { return 2; }\n",
+            author_name="Src Author",
+            author_email="src@example.com",
+        )
+
+        mod.cherry_pick(
+            sha=commit.hexsha,
+            ciq_tags=["cve-bf CVE-2026-31431"],
+            jira_ticket="VULN-181881",
+            ignore_fixes_check=True,
+            commit_source_tags=["commit-source centos-stream-9", f"commit-source-sha {commit.hexsha}"],
+            commit_value="-",
+        )
+
+        msg = repo.head.commit.message
+        assert "jira VULN-181881" in msg
+        assert "cve-bf CVE-2026-31431" in msg
+        assert "commit-author Src Author <src@example.com>" in msg
+        assert "commit -" in msg
+        assert "commit-source centos-stream-9" in msg
+        assert f"commit-source-sha {commit.hexsha}" in msg
+
+
+class TestFullCherryPickSource:
+    def _make_cmd(self, mod):
+        """full_cherry_pick with cherry_pick/fixes/jira isolated by mocks."""
+        from unittest.mock import MagicMock
+
+        cmd = mod
+        cmd.cherry_pick = MagicMock()
+        cmd.cherry_pick_fixes = MagicMock()
+        cmd.update_jira_success = MagicMock()
+        cmd.update_jira_failure = MagicMock()
+        return cmd
+
+    def test_source_only_pick_skips_fixes(self, cherry_pick_env):
+        """No mainline counterpart ('-') means there is nothing to look for
+        Fixes: references in mainline; jira success still fires."""
+        mod, repo, tmp_path = cherry_pick_env
+        self._make_cmd(mod)
+
+        source_sha = "5" * 40
+        mod.full_cherry_pick(
+            sha=source_sha,
+            ciq_tags=[],
+            jira_ticket="VULN-1",
+            upstream_ref="origin/kernel-mainline",
+            ignore_fixes_check=True,
+            jira_instance=None,
+            vulns_repo="../vulns",
+            jira_dry_run=False,
+            commit_source_tags=["commit-source centos-stream-9", f"commit-source-sha {source_sha}"],
+            mainline_commit="-",
+        )
+
+        mod.cherry_pick.assert_called_once()
+        assert mod.cherry_pick.call_args.kwargs["commit_value"] == "-"
+        mod.cherry_pick_fixes.assert_not_called()
+        mod.update_jira_success.assert_called_once()
+
+    def test_source_pick_with_mainline_uses_counterpart_for_fixes(self, cherry_pick_env):
+        """With a known mainline counterpart, follow-up Fixes: picking runs
+        against that mainline sha, not the source sha."""
+        mod, repo, tmp_path = cherry_pick_env
+        self._make_cmd(mod)
+
+        source_sha = "5" * 40
+        mainline_sha = "a" * 40
+        mod.full_cherry_pick(
+            sha=source_sha,
+            ciq_tags=[],
+            jira_ticket="VULN-1",
+            upstream_ref="origin/kernel-mainline",
+            ignore_fixes_check=True,
+            jira_instance=None,
+            vulns_repo="../vulns",
+            jira_dry_run=False,
+            commit_source_tags=["commit-source linux-6.12.y", f"commit-source-sha {source_sha}"],
+            mainline_commit=mainline_sha,
+        )
+
+        mod.cherry_pick_fixes.assert_called_once()
+        assert mod.cherry_pick_fixes.call_args.kwargs["sha"] == mainline_sha
+        mod.update_jira_success.assert_called_once()
+
+    @pytest.mark.parametrize("mainline_commit, expected", [("a" * 40, "a" * 40), ("-", "5" * 40), (None, "5" * 40)])
+    def test_cve_lookup_prefers_mainline_counterpart(self, cherry_pick_env, mainline_commit, expected):
+        """cve_search only knows mainline shas: a source pick with a known
+        counterpart is looked up by it, anything else by the picked sha. The
+        source sha is still what gets picked."""
+        mod, repo, tmp_path = cherry_pick_env
+        self._make_cmd(mod)
+        mod.CIQ_find_matching_cve = MagicMock(return_value="CVE-2026-0002")
+
+        source_sha = "5" * 40
+        mod.full_cherry_pick(
+            sha=source_sha,
+            ciq_tags=["cve CVE-2026-0001"],
+            jira_ticket="VULN-1",
+            upstream_ref="origin/kernel-mainline",
+            ignore_fixes_check=True,
+            jira_instance=None,
+            vulns_repo="../vulns",
+            jira_dry_run=False,
+            commit_source_tags=[f"commit-source-sha {source_sha}"] if mainline_commit else None,
+            mainline_commit=mainline_commit,
+        )
+
+        assert mod.CIQ_find_matching_cve.call_args.kwargs["hash_"] == expected
+        assert mod.cherry_pick.call_args.kwargs["sha"] == source_sha
+        assert mod.cherry_pick.call_args.kwargs["ciq_tags"] == ["cve CVE-2026-0002"]
+
+    def test_mainline_pick_unchanged(self, cherry_pick_env):
+        """Without source parameters full_cherry_pick behaves exactly as
+        before: fixes are looked up for the picked (mainline) sha."""
+        mod, repo, tmp_path = cherry_pick_env
+        self._make_cmd(mod)
+
+        mainline_sha = "a" * 40
+        mod.full_cherry_pick(
+            sha=mainline_sha,
+            ciq_tags=[],
+            jira_ticket="VULN-1",
+            upstream_ref="origin/kernel-mainline",
+            ignore_fixes_check=True,
+            jira_instance=None,
+            vulns_repo="../vulns",
+            jira_dry_run=False,
+        )
+
+        mod.cherry_pick_fixes.assert_called_once()
+        assert mod.cherry_pick_fixes.call_args.kwargs["sha"] == mainline_sha
+
+
+class TestResolveProvenanceSha:
+    def test_local_sha_expanded(self, cherry_pick_env, capsys):
+        mod, repo, tmp_path = cherry_pick_env
+        commit = _create_upstream_commit(
+            repo, tmp_path, msg="x\n", file_content="//\n", author_name="A", author_email="a@example.com"
+        )
+
+        assert mod._resolve_provenance_sha(commit.hexsha[:12]) == commit.hexsha
+
+    def test_full_sha_kept_verbatim_when_not_local(self, cherry_pick_env):
+        """The mainline counterpart of a source pick may not exist locally;
+        a full 40-char sha is provenance and must be kept verbatim."""
+        mod, _, _ = cherry_pick_env
+        missing = "7" * 40
+
+        assert mod._resolve_provenance_sha(missing) == missing
+
+    def test_short_unresolvable_sha_errors(self, cherry_pick_env, capsys):
+        mod, _, _ = cherry_pick_env
+
+        with pytest.raises(SystemExit) as excinfo:
+            mod._resolve_provenance_sha("0123456789ab")
+
+        assert excinfo.value.code == 1
+        assert "40-char" in capsys.readouterr().out
