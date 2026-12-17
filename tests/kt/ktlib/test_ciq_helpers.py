@@ -1,4 +1,8 @@
-from kt.ktlib.ciq_helpers import CIQ_cherry_pick_commit_standardization, read_spec_el_version
+from kt.ktlib.ciq_helpers import (
+    CIQ_cherry_pick_commit_standardization,
+    CIQ_commit_exists_in_branch,
+    read_spec_el_version,
+)
 
 UPSTREAM_SHA = "1234567890abcdef1234567890abcdef12345678"
 AUTHOR_TAG = "commit-author Upstream Author <author@example.com>"
@@ -68,3 +72,45 @@ def test_read_spec_el_version_returns_none_for_non_numeric():
 
 def test_read_spec_el_version_empty_spec():
     assert read_spec_el_version([]) is None
+
+
+# --- CIQ_commit_exists_in_branch tests ---
+
+
+def _make_repo_with_backport(tmp_path, message):
+    """A git repo on 'main' with one commit carrying `message`; returns the repo dir."""
+    import subprocess
+
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    subprocess.run(["git", "-C", str(repo_dir), "init", "-q", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "B"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "b@ciq.com"], check=True, capture_output=True)
+    (repo_dir / "f.txt").write_text("v1\n")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "f.txt"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-q", "-m", message], check=True, capture_output=True)
+    return str(repo_dir)
+
+
+def test_commit_exists_in_branch_matches_commit_tag(tmp_path):
+    repo = _make_repo_with_backport(tmp_path, f"backport\n\njira LE-1\ncommit {UPSTREAM_SHA}\n\nbody\n")
+
+    assert CIQ_commit_exists_in_branch(repo, "main", UPSTREAM_SHA) is True
+
+
+def test_commit_exists_in_branch_matches_commit_source_sha(tmp_path):
+    """A source-only backport is recorded with 'commit -' and
+    'commit-source-sha <sha>'; the Fixes: precondition check in
+    ciq-cherry-pick's check_fixes() must see it as applied instead of forcing
+    users to --ignore-fixes-check."""
+    repo = _make_repo_with_backport(
+        tmp_path, f"backport\n\njira LE-1\ncommit -\ncommit-source-sha {UPSTREAM_SHA}\n\nbody\n"
+    )
+
+    assert CIQ_commit_exists_in_branch(repo, "main", UPSTREAM_SHA) is True
+
+
+def test_commit_exists_in_branch_negative(tmp_path):
+    repo = _make_repo_with_backport(tmp_path, "backport\n\njira LE-1\n\nbody\n")
+
+    assert CIQ_commit_exists_in_branch(repo, "main", UPSTREAM_SHA) is False
