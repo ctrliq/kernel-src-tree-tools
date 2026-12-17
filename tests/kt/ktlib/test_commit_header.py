@@ -293,6 +293,29 @@ def test_make_it_cve_bf_moves_raw_occurrences():
     assert header.to_str().splitlines() == ["jira VULN-100", "cve-bf CVE-2026-1", "cve-bf CVE-2026-2"]
 
 
+def test_assigning_field_after_parse_wins_over_raw():
+    """Assigning a dataclass field on a parsed header is silently ignored
+    today: _raw_tags takes precedence in to_str()/jiras()/all_cves() and keeps
+    reporting the parsed values.  The assignment must drop the parsed
+    occurrences of that field."""
+    body = "subject line\n\njira VULN-100\njira VULN-200\ncommit " + MAINLINE_SHA + "\n\nbody\n"
+    header = CommitHeader.from_commit_body(body)
+
+    header.jira = "VULN-9"
+
+    assert header.jiras() == ["VULN-9"]
+    assert header.to_str().splitlines() == ["jira VULN-9", f"commit {MAINLINE_SHA}"]
+
+
+def test_assigning_commit_after_parse_updates_upstream_commits():
+    body = "subject line\n\njira VULN-100\ncommit " + MAINLINE_SHA + "\n\nbody\n"
+    header = CommitHeader.from_commit_body(body)
+
+    header.commit = SOURCE_SHA
+
+    assert header.upstream_commits() == [SOURCE_SHA]
+
+
 def test_to_str_emits_one_line_per_repeated_tag():
     body = "subject line\n\njira VULN-100\njira VULN-200\ncve CVE-2026-1\ncve CVE-2026-2\n\nbody\n"
     header = CommitHeader.from_commit_body(body)

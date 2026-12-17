@@ -49,6 +49,17 @@ class CommitHeader:
         # populated by from_ciq_msg()
         self._raw_tags: dict = {}
 
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        # A field assigned after parsing must win over the parsed occurrences:
+        # _raw_tags feeds to_str()/jiras()/all_cves()/upstream_commits() and
+        # would keep reporting the values that were just replaced.
+        # __init__ runs before __post_init__ creates _raw_tags, so CLI-built
+        # headers (empty _raw_tags) are unaffected.
+        raw = self.__dict__.get("_raw_tags")
+        if raw and name in raw:
+            del raw[name]
+
     @classmethod
     def from_dict(cls, env):
         params = inspect.signature(cls).parameters
@@ -160,7 +171,7 @@ class CommitHeader:
         # lowercased.  Tag values can carry trailing prose ('<sha> upstream.'
         # in stable-style commits) or be URLs; neither is a sha a checker can
         # look up.
-        values = self._raw_tags.get("commit") if self._raw_tags else [self.commit]
+        values = self._raw_tags.get("commit", [self.commit]) if self._raw_tags else [self.commit]
         shas = []
         for value in values or []:
             if not value or value.strip() == "-":
@@ -193,15 +204,14 @@ class CommitHeader:
         original_tags = ", ".join(
             f"{t} {v}" for t, v in (("cve", self.cve), ("cve-bf", self.cve_bf), ("cve-pre", self.cve_pre)) if v
         )
+        # The scalar assignments drop the parsed occurrences themselves
+        # (see __setattr__).
         self.cve_bf = None
         self.cve_pre = None
         self.cve = cve_number
-        # Keep every parsed occurrence in sync so all_cves()/to_str() cannot
-        # report stale values after the scalar fields were changed.
+        # Re-record the new value so all_cves()/to_str() report it.
         if self._raw_tags:
             self._raw_tags["cve"] = [cve_number]
-            self._raw_tags.pop("cve_bf", None)
-            self._raw_tags.pop("cve_pre", None)
         print(f"CVE {cve_number} for hash {self.commit} and original tags {original_tags}")
 
     def make_it_cve_bf(self):
@@ -213,13 +223,14 @@ class CommitHeader:
         if self.cve_bf:
             return
 
+        # Move every parsed cve occurrence BEFORE assigning the scalars:
+        # __setattr__ drops the parsed values of a field as soon as it is
+        # assigned.
+        moved = self._raw_tags.pop("cve", []) if self._raw_tags else []
         self.cve_bf = self.cve
         self.cve = None
-        # Move every parsed cve occurrence to cve_bf, mirroring the scalar swap.
-        if self._raw_tags:
-            moved = self._raw_tags.pop("cve", [])
-            if moved:
-                self._raw_tags["cve_bf"] = moved
+        if moved:
+            self._raw_tags["cve_bf"] = moved
 
     def primary_cves(self) -> list:
         """CVE numbers from the `cve` tag only (not cve-bf / cve-pre); comma or
@@ -230,7 +241,11 @@ class CommitHeader:
         ('(?<!\\S)cve\\s+(CVE-...)'), never cve-bf/cve-pre.  Including those
         would turn the CVE-MISSING warning for cve-bf commits into a
         CVE-MISMATCH error."""
-        values = self._raw_tags.get("cve") if self._raw_tags else ([self.cve] if self.cve else [])
+        values = (
+            self._raw_tags.get("cve", [self.cve] if self.cve else [])
+            if self._raw_tags
+            else ([self.cve] if self.cve else [])
+        )
         return [_normalize_cve_value(c) for v in values or [] for c in re.split(r"[,\s]+", v) if c.strip()]
 
     def all_cves(self) -> list:
@@ -244,9 +259,9 @@ class CommitHeader:
 
         if self._raw_tags:
             groups = (
-                self._raw_tags.get("cve", []),
-                self._raw_tags.get("cve_bf", []),
-                self._raw_tags.get("cve_pre", []),
+                self._raw_tags.get("cve", [self.cve] if self.cve else []),
+                self._raw_tags.get("cve_bf", [self.cve_bf] if self.cve_bf else []),
+                self._raw_tags.get("cve_pre", [self.cve_pre] if self.cve_pre else []),
             )
         else:
             # Header built from scalars (argparse, from_dict): fall back.
