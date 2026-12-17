@@ -23,6 +23,7 @@ from kt.ktlib.ciq_helpers import (
     CIQ_setup_vulns_repo,
 )
 from kt.ktlib.jira import JiraInstance
+from kt.ktlib.git_remote import UpstreamRemotes
 
 MERGE_MSG = git.Repo(os.getcwd()).git_dir + "/MERGE_MSG"
 MERGE_MSG_BAK = f"{MERGE_MSG}.bak"
@@ -30,6 +31,26 @@ MERGE_MSG_BAK = f"{MERGE_MSG}.bak"
 
 class CherryPickException(Exception):
     pass
+
+
+def _resolve_provenance_sha(sha):
+    """Resolve --sha used as provenance for an alternate-source pick.
+
+    The mainline counterpart may not exist locally (only the source was
+    fetched); a full 40-char sha is kept verbatim, anything else must resolve
+    locally or the caller gets an actionable error.
+    """
+    git_sha_res = subprocess.run(["git", "show", "--pretty=%H", "-s", sha], stdout=subprocess.PIPE)
+    if git_sha_res.returncode == 0:
+        return git_sha_res.stdout.decode("utf-8").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+        return sha
+    print(
+        f"[FAILED] could not resolve --sha {sha} locally, and it is not a full 40-char sha.\n"
+        "For an alternate-source pick, pass the full 40-char mainline sha; it is recorded "
+        "as provenance without fetching the mainline object."
+    )
+    sys.exit(1)
 
 
 def extract_cve_from_tag(tag):
@@ -152,7 +173,9 @@ def check_fixes(sha, ignore_fixes_check):
     CIQ_raise_or_warn(cond=not_present_fixes, error_msg=err, warn=ignore_fixes_check)
 
 
-def manage_commit_message(full_sha, ciq_tags, jira_ticket, commit_successful):
+def manage_commit_message(
+    full_sha, ciq_tags, jira_ticket, commit_successful, commit_source_tags=None, commit_value=None
+):
     """
     Standardize the commit message by including the ciq_tags, original
     author and the original commit full sha.
@@ -161,6 +184,13 @@ def manage_commit_message(full_sha, ciq_tags, jira_ticket, commit_successful):
     Makes a copy of the original message in MERGE_MSG_BAK
 
     The new standardized commit message is written to MERGE_MSG
+
+    commit_source_tags: extra provenance tag lines for an alternate-source
+    pick ('commit-source <name>', 'commit-source-sha <sha>'); appended after
+    the author tag.
+    commit_value: the value for the 'commit' line. Defaults to full_sha
+    (mainline pick); an alternate-source pick records the mainline
+    counterpart here, or '-' when there is none.
     """
 
     subprocess.run(["cp", MERGE_MSG, MERGE_MSG_BAK], check=True)
@@ -173,6 +203,7 @@ def manage_commit_message(full_sha, ciq_tags, jira_ticket, commit_successful):
         raise RuntimeError(f"Could not find author of commit {full_sha}")
 
     new_tags.append(author)
+    new_tags += commit_source_tags or []
     try:
         with open(MERGE_MSG, "r") as file:
             original_msg = file.readlines()
@@ -189,7 +220,11 @@ def manage_commit_message(full_sha, ciq_tags, jira_ticket, commit_successful):
 
     optional_msg = "" if commit_successful else "upstream-diff |"
     new_msg = CIQ_cherry_pick_commit_standardization(
-        original_msg, full_sha, jira=jira_ticket, tags=new_tags, optional_msg=optional_msg
+        original_msg,
+        commit_value if commit_value is not None else full_sha,
+        jira=jira_ticket,
+        tags=new_tags,
+        optional_msg=optional_msg,
     )
 
     print(f"Cherry Pick New Message for {full_sha}")
@@ -202,7 +237,7 @@ def manage_commit_message(full_sha, ciq_tags, jira_ticket, commit_successful):
         raise RuntimeError(f"Failed to write commit message to {MERGE_MSG}: {e}") from e
 
 
-def cherry_pick(sha, ciq_tags, jira_ticket, ignore_fixes_check):
+def cherry_pick(sha, ciq_tags, jira_ticket, ignore_fixes_check, commit_source_tags=None, commit_value=None):
     """
     Cherry picks a commit and it adds the ciq standardized format
     In case of error (cherry pick conflict):
@@ -216,6 +251,10 @@ def cherry_pick(sha, ciq_tags, jira_ticket, ignore_fixes_check):
         - the commit is cherry picked
         - MERGE_MSG.bak is deleted
         - You can still see MERGE_MSG for the original message
+
+    sha is the object to pick (the source sha for an alternate-source pick);
+    commit_source_tags/commit_value record the provenance (see
+    manage_commit_message).
     """
 
     # Expand the provided SHA1 to the full SHA1 in case it's either abbreviated or an expression
@@ -235,7 +274,12 @@ def cherry_pick(sha, ciq_tags, jira_ticket, ignore_fixes_check):
 
     try:
         manage_commit_message(
-            full_sha=full_sha, ciq_tags=ciq_tags, jira_ticket=jira_ticket, commit_successful=commit_successful
+            full_sha=full_sha,
+            ciq_tags=ciq_tags,
+            jira_ticket=jira_ticket,
+            commit_successful=commit_successful,
+            commit_source_tags=commit_source_tags,
+            commit_value=commit_value,
         )
     except RuntimeError as e:
         CIQ_reset_HEAD(repo=os.getcwd())
@@ -281,13 +325,26 @@ def cherry_pick_fixes(
 
 
 def full_cherry_pick(
-    sha, ciq_tags, jira_ticket, upstream_ref, ignore_fixes_check, jira_instance, vulns_repo, jira_dry_run
+    sha,
+    ciq_tags,
+    jira_ticket,
+    upstream_ref,
+    ignore_fixes_check,
+    jira_instance,
+    vulns_repo,
+    jira_dry_run,
+    commit_source_tags=None,
+    mainline_commit=None,
 ):
     """
     Cherry picks a commit from upstream-ref along with its Fixes: references.
     If cherry-pick or cherry_pick_fixes fail, the exception is propagated
     If one of the cherry picks fails, an exception is returned and the previous
     successful cherry picks are left as they are.
+
+    For an alternate-source pick, sha is the source sha to pick,
+    commit_source_tags the provenance tag lines and mainline_commit the
+    mainline counterpart for the 'commit' line ('-' when unknown).
     """
 
     # Double check if cve number and jira matches the actual commit
@@ -306,15 +363,25 @@ def full_cherry_pick(
             ciq_tags=updated_ciq_tags,
             jira_ticket=updated_jira_ticket,
             ignore_fixes_check=ignore_fixes_check,
+            commit_source_tags=commit_source_tags,
+            commit_value=mainline_commit,
         )
     except (CherryPickException, RuntimeError) as e:
         update_jira_failure(jira_instance=jira_instance, ticket_key=updated_jira_ticket, jira_dry_run=jira_dry_run)
         raise e
 
-    # Cherry pick the fixed-by dependencies
+    # Cherry pick the fixed-by dependencies. They are found in mainline by
+    # referencing the commit's mainline counterpart; a source-only pick
+    # (commit -) has none to look for.
+    fixes_ref = sha
+    if commit_source_tags is not None:
+        if not mainline_commit or mainline_commit == "-":
+            update_jira_success(jira_instance=jira_instance, ticket_key=updated_jira_ticket, jira_dry_run=jira_dry_run)
+            return
+        fixes_ref = mainline_commit
     try:
         cherry_pick_fixes(
-            sha=sha,
+            sha=fixes_ref,
             ciq_tags=updated_ciq_tags,
             jira_ticket=updated_jira_ticket,
             upstream_ref=upstream_ref,
@@ -337,7 +404,12 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
     parser = argparse.ArgumentParser(formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("--sha", help="Target SHA1 to cherry-pick", required=True)
+    parser.add_argument(
+        "--sha",
+        help="Target SHA1 to cherry-pick; with --commit-source-sha, the mainline counterpart "
+        "recorded as provenance instead",
+        required=False,
+    )
     parser.add_argument("--ticket", help="Ticket associated to cherry-pick work, comma separated list is supported.")
     parser.add_argument(
         "--ciq-tag",
@@ -351,6 +423,17 @@ if __name__ == "__main__":
         "--upstream-ref",
         default="origin/kernel-mainline",
         help="Reference to upstream mainline branch (default: origin/kernel-mainline)",
+    )
+    parser.add_argument(
+        "--commit-source",
+        help="Upstream source of the commit when it is not in mainline yet: a remote name from "
+        "kt/data/upstream_sources.yaml (e.g. centos-stream-9) or a branch carried by one of them "
+        "(e.g. linux-6.12.y). Requires --commit-source-sha.",
+    )
+    parser.add_argument(
+        "--commit-source-sha",
+        help="The sha to cherry-pick from the alternate source; recorded in the commit message as "
+        "provenance (commit-source-sha) together with --commit-source",
     )
     parser.add_argument(
         "--ignore-fixes-check",
@@ -383,6 +466,11 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
+    if not args.sha and not args.commit_source_sha:
+        parser.error("nothing to cherry-pick: provide --sha, or --commit-source-sha (with --commit-source)")
+    if args.commit_source and not args.commit_source_sha:
+        parser.error("--commit-source requires --commit-source-sha: it names where that sha comes from")
+
     jira_url = args.jira_url or os.environ.get("JIRA_URL")
     jira_user = args.jira_user or os.environ.get("JIRA_API_USER")
     jira_key = args.jira_key or os.environ.get("JIRA_API_TOKEN")
@@ -400,15 +488,52 @@ if __name__ == "__main__":
             print(e)
             sys.exit(1)
 
-    # Expand the provided SHA1 to the full SHA1 in case it's either abbreviated or an expression
-    git_sha_res = subprocess.run(["git", "show", "--pretty=%H", "-s", args.sha], stdout=subprocess.PIPE)
-    if git_sha_res.returncode != 0:
-        print(f"[FAILED] git show --pretty=%H -s {args.sha}")
-        print("Subprocess Call:")
-        print(git_sha_res)
-        print("")
+    # Resolve what to pick and what to record as provenance.
+    commit_source_tags = []
+    mainline_commit = None
+    if args.commit_source_sha:
+        # Alternate-source pick: make the source objects available locally.
+        if args.commit_source:
+            try:
+                UpstreamRemotes.from_yaml().fetch_for_commit_source(
+                    commit_source=args.commit_source, sha=args.commit_source_sha, repo_dir=os.getcwd()
+                )
+            except (RuntimeError, OSError) as e:
+                print(f"[FAILED] Could not fetch commit source '{args.commit_source}': {e}")
+                sys.exit(1)
+
+        git_sha_res = subprocess.run(
+            ["git", "show", "--pretty=%H", "-s", args.commit_source_sha], stdout=subprocess.PIPE
+        )
+        if git_sha_res.returncode != 0:
+            print(f"[FAILED] git show --pretty=%H -s {args.commit_source_sha}")
+            print("Subprocess Call:")
+            print(git_sha_res)
+            print("")
+            sys.exit(1)
+        args.commit_source_sha = git_sha_res.stdout.decode("utf-8").strip()
+
+        if args.commit_source:
+            commit_source_tags.append(f"commit-source {args.commit_source}")
+        commit_source_tags.append(f"commit-source-sha {args.commit_source_sha}")
+
+        # The mainline counterpart is provenance; it may not exist locally
+        # (only the source was fetched).
+        if args.sha:
+            mainline_commit = _resolve_provenance_sha(args.sha)
+        else:
+            mainline_commit = "-"
     else:
-        args.sha = git_sha_res.stdout.decode("utf-8").strip()
+        # Mainline pick: expand the provided SHA1 to the full SHA1 in case
+        # it's either abbreviated or an expression
+        git_sha_res = subprocess.run(["git", "show", "--pretty=%H", "-s", args.sha], stdout=subprocess.PIPE)
+        if git_sha_res.returncode != 0:
+            print(f"[FAILED] git show --pretty=%H -s {args.sha}")
+            print("Subprocess Call:")
+            print(git_sha_res)
+            print("")
+        else:
+            args.sha = git_sha_res.stdout.decode("utf-8").strip()
 
     tags = []
     if args.ciq_tag is not None:
@@ -416,7 +541,7 @@ if __name__ == "__main__":
 
     try:
         full_cherry_pick(
-            sha=args.sha,
+            sha=args.commit_source_sha or args.sha,
             ciq_tags=tags,
             jira_ticket=args.ticket,
             upstream_ref=args.upstream_ref,
@@ -424,6 +549,8 @@ if __name__ == "__main__":
             jira_instance=jira_instance,
             vulns_repo=args.vulns_dir,
             jira_dry_run=args.jira_dry_run,
+            commit_source_tags=commit_source_tags or None,
+            mainline_commit=mainline_commit,
         )
     except CherryPickException as e:
         logging.error(e)
