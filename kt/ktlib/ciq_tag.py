@@ -2,10 +2,9 @@ import os
 import sys
 from enum import Enum
 import logging
-import more_itertools as mit
 import re
 import textwrap
-from typing import List, Tuple, Optional, Dict
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Tuple, TypeVar
 
 DEFAULT_LOGLEVEL = "INFO"
 
@@ -16,6 +15,28 @@ logger.setLevel(LOGLEVEL)
 log_handler = logging.StreamHandler()
 log_handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s:%(funcName)s: %(message)s"))
 logger.addHandler(log_handler)
+
+
+# Iteration helpers ################################################################################
+# Stdlib-only, so importing ciq_tag (and kt.ktlib.commit_header) needs no third-party packages.
+# jira_pr_check.py runs in an environment that only has `jira` installed.
+
+T = TypeVar("T")
+
+
+def _split_when(items: Iterable[T], pred: Callable[[T, T], bool]) -> Iterator[List[T]]:
+    """Split items into runs, starting a new run between neighbours p, n when pred(p, n) is true.
+
+    Same as more_itertools.split_when (without maxsplit). Empty input yields nothing.
+    """
+    run: List[T] = []
+    for item in items:
+        if run and pred(run[-1], item):
+            yield run
+            run = []
+        run.append(item)
+    if run:
+        yield run
 
 
 def basic_regex_seeker(regex):
@@ -33,7 +54,9 @@ def keyword_regex_seeker(keyword_regex):
     def seeker(string):
         logger.debug(f"Searched text: {repr(string)}")
         logger.debug(f"Regex: {repr(keyword_regex)}")
-        m = re.search(keyword_regex, string, re.MULTILINE)
+        # Case-insensitive: the pre-library helpers matched tags with
+        # re.IGNORECASE (e.g. 'Cve CVE-2026-1234'), keep that tolerance.
+        m = re.search(keyword_regex, string, re.MULTILINE | re.IGNORECASE)
         logger.debug(f"Result: {m}")
         return (m.start(), m.end(1), m.end()) if m else None
 
@@ -56,6 +79,13 @@ DEAFAULT_MULTILINE_BOUNDARY = "\n\n"
 DEAFAULT_SINGLELINE_BOUNDARY_SEEKER = basic_regex_seeker(r"\n")
 DEAFAULT_SINGLELINE_BOUNDARY = "\n"
 
+# A single-line unrecognized-but-tag-shaped header entry: keyword, separator,
+# single-token value ('feature tools_hv', 'RFE: FUSE_IO_URING').  The value must
+# be one token: a multi-word rest-of-line is indistinguishable from prose
+# (eg. cb4b058f3b6 'cyclic statfs syncing, so the numbers reported by "df" ...')
+# and must not be absorbed into the header block.
+UNRECOGNIZED_TAG_LINE_RE = re.compile(r"^(?P<keyword>\S+?)(?P<separator>:[ \t]+|[ \t]+)(?P<value>\S+)$")
+
 
 class CiqTag(Enum):
     # The order of entries here defines the default order in the commit message for newly inserted
@@ -76,6 +106,9 @@ class CiqTag(Enum):
     REBUILD_FUZZ = ["Rebuild_FUZZ"]
     COMMIT_AUTHOR = ["commit-author"]
     COMMIT = ["commit"]
+    COMMIT_SOURCE = ["commit-source"]
+    COMMIT_SOURCE_SHA = ["commit-source-sha"]
+    COMMIT_SOURCE_AUTHOR = ["commit-source-author"]
     EMPTY_COMMIT = (["Empty-Commit"], True)
     UPSTREAM_DIFF = (["upstream-diff"], True)
 
@@ -96,7 +129,7 @@ class CiqTag(Enum):
 
     @classmethod
     def get_by_arg_name(cls, arg_name: str):
-        return mit.first_true(cls, pred=lambda elem: elem.arg_name == arg_name, default=None)
+        return next((elem for elem in cls if elem.arg_name == arg_name), None)
 
     def get_keywords_dict(self):
         return {k: self for k in self.keywords}
@@ -105,6 +138,32 @@ class CiqTag(Enum):
         if not hasattr(self, "order_num_cache"):
             self.order_num_cache = list(type(self)).index(self)
         return self.order_num_cache
+
+
+class _UnrecognizedTag:
+    """Tag-type stand-in for header keywords CiqTag does not know about.
+
+    A header block can carry custom single-line metadata ('feature tools_hv',
+    'RFE: FUSE_IO_URING', 'bugfix geneve_fixes').  Those lines are kept in the
+    block - and therefore in CiqMsg._tags - so get_message() round-trips
+    byte-for-byte, while CommitHeader.from_ciq_msg() routes their name/value
+    pairs into CommitHeader.extras through .value, which mimics CiqTag.value.
+    """
+
+    # add_tag() insertion order: after every recognized tag.
+    _ORDER_NUM = len(list(CiqTag))
+
+    def __init__(self, keyword: str):
+        self.value = [keyword]
+        self.arg_name = keyword
+        self.default_keyword = keyword
+        self.default_separator = DEFAULT_KEYWORD_SEPARATOR
+        self.multiline = False
+        self.boundary_seeker = DEAFAULT_SINGLELINE_BOUNDARY_SEEKER
+        self.default_value_boundary = DEAFAULT_SINGLELINE_BOUNDARY
+
+    def get_order_num(self):
+        return self._ORDER_NUM
 
 
 class TagPosition:
@@ -182,6 +241,42 @@ def get_all_tags_positions(message: str) -> List[TagPosition]:
         (position for ct in CiqTag for position in get_tag_positions(message, ct)),
         key=lambda position: position.keyword_start,
     )
+
+
+def unrecognized_tag_positions(body: str, start: int, end: int) -> Optional[List[TagPosition]]:
+    """Positions for the unrecognized tag-shaped lines filling a gap between tag groups.
+
+    The gap between two consecutive groups of recognized tags is a continuation
+    of the header block only when every line of the gap is itself shaped like a
+    single-line tag: keyword, separator, single-token value (see
+    UNRECOGNIZED_TAG_LINE_RE).  A blank line, an indented continuation, or any
+    multi-word line is prose and ends the block.
+
+    Returns None when the gap is not tag-shaped throughout.
+    """
+    positions = []
+    cursor = start
+    while cursor < end:
+        line_end = body.find("\n", cursor, end)
+        if line_end == -1:
+            return None
+        match = UNRECOGNIZED_TAG_LINE_RE.match(body[cursor:line_end])
+        if not match:
+            return None
+        keyword_end = cursor + match.end("keyword")
+        separator_end = cursor + match.end("separator")
+        positions.append(
+            TagPosition(
+                _UnrecognizedTag(match.group("keyword")),
+                cursor,
+                keyword_end,
+                separator_end,
+                line_end,
+                line_end + 1,
+            )
+        )
+        cursor = line_end + 1
+    return positions or None
 
 
 # Utils ############################################################################################
@@ -299,16 +394,24 @@ class CiqMsg:
             raise ValueError("message cannot be None")
         self._message_subject, body = split_subject_body(message)
         groups_of_consecutive_tags = list(
-            mit.split_when(get_all_tags_positions(body), lambda p, n: p.boundary_end < n.keyword_start)
+            _split_when(get_all_tags_positions(body), lambda p, n: p.boundary_end < n.keyword_start)
         )
-        tags_positions_group = (
-            # Reject tags falling outside of the continuous tags block at the beginning of message's
-            # body - they aren't actually tags (eg. see the message of
-            # 081056dc00a27bccb55ccc3c6f230a3d5fd3f7e0)
-            groups_of_consecutive_tags[0]
-            if groups_of_consecutive_tags and groups_of_consecutive_tags[0][0].keyword_start == 0
-            else []
-        )
+        # Reject tags falling outside of the continuous tags block at the beginning of message's
+        # body - they aren't actually tags (eg. see the message of
+        # 081056dc00a27bccb55ccc3c6f230a3d5fd3f7e0).
+        # The block continues through gaps made only of unrecognized tag-shaped lines
+        # ('feature tools_hv', 'RFE: FUSE_IO_URING'): such a line separates recognized tags but
+        # is not prose, and ending the block at it would silently drop every recognized tag
+        # after it - above all the 'commit <sha>' anchor the PR checkers validate against.
+        tags_positions_group = []
+        if groups_of_consecutive_tags and groups_of_consecutive_tags[0][0].keyword_start == 0:
+            tags_positions_group = list(groups_of_consecutive_tags[0])
+            for group in groups_of_consecutive_tags[1:]:
+                gap = unrecognized_tag_positions(body, tags_positions_group[-1].boundary_end, group[0].keyword_start)
+                if gap is None:
+                    break
+                tags_positions_group += gap
+                tags_positions_group += group
         self._tags = [
             TagInstance(
                 p.tag,
@@ -337,8 +440,10 @@ class CiqMsg:
         return "\n" if self._tags and not self._tags[-1]._tag_type.multiline else ""
 
     def tags_dict(self) -> Dict[CiqTag, List[Tuple[int, TagInstance]]]:
-        buckets = mit.bucket(enumerate(self._tags), lambda index_tag: index_tag[1]._tag_type)
-        return {tag: list(buckets[tag]) for tag in buckets}
+        result: Dict[CiqTag, List[Tuple[int, TagInstance]]] = {}
+        for index, tag_inst in enumerate(self._tags):
+            result.setdefault(tag_inst._tag_type, []).append((index, tag_inst))
+        return result
 
     def get_indexed_tag_inst(self, tag: CiqTag, index: int = 0) -> Tuple[int, TagInstance]:
         return self._tags_dict[tag][index] if tag in self._tags_dict and index < len(self._tags_dict[tag]) else None
@@ -399,10 +504,13 @@ class CiqMsg:
         # later in the CiqTag enum dictating the order in which properties are expected to occur
         # in a message. The inserted_tag will be inserted right before it, if it exists, or right after
         # the last existing property, if any exists, or at the beginning of the message body otherwise.
-        first_greater = mit.first_true(
-            range(len(self._tags)),
-            pred=lambda i: inserted_tag.get_order_num() < self._tags[i]._tag_type.get_order_num(),
-            default=len(self._tags),
+        first_greater = next(
+            (
+                i
+                for i, tag_inst in enumerate(self._tags)
+                if inserted_tag.get_order_num() < tag_inst._tag_type.get_order_num()
+            ),
+            len(self._tags),
         )
         self._tags.insert(
             first_greater,
@@ -468,6 +576,7 @@ __all__ = [
     "get_first_tag_position",
     "get_tag_positions",
     "get_all_tags_positions",
+    "unrecognized_tag_positions",
     # Core high-level functionality
     "CiqMsg",
     "DEFAULT_INDENT",

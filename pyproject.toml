@@ -12,8 +12,7 @@ dependencies = [
 	"pyyaml",
 	"pexpect",
 	"jira",
-	"requests",
-	"more_itertools"
+	"requests"
 ]
 
 [project.optional-dependencies]

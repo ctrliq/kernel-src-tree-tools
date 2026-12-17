@@ -15,13 +15,15 @@ This script is used to cherry-pick a commit from a remote repository to the curr
 It is a wrapper around `git cherry-pick -nsx <sha>` command but sets up the incoming commit with the header information we require.
 The script will also prep the commit message in the event of merge conflict so the Engineer can easily resolve the conflict and add in their `upstream-diff` comment into the commit message with everything else in the header already in place
 
-Note: We also indent the lines of the commit 
+Note: We also indent the lines of the commit
 
 ### Example: CVE-2022-3565 for jira VULN-168
 This is for cherry-picking a commit for `CVE-2024-1234` that is associated to ticket `jira VULN-1234`
 ```
-$ ciq-cherry-pick --ticket "VULN-168" --ciq-tag "cve CVE-2022-3565" --sha 2568a7e0832ee30b0a351016d03062ab4e0e0a3f
+$ ciq-cherry-pick --jira "VULN-168" --ciq-tag "cve CVE-2022-3565" --commit 2568a7e0832ee30b0a351016d03062ab4e0e0a3f
 ```
+
+`--ticket` and `--sha` are kept as deprecated aliases for `--jira` and `--commit` (existing automation, e.g. kernel-tools `cve_remediation_automation.py`, still passes them).
 
 This will produce a comment message like:
 https://github.com/ctrliq/kernel-src-tree/commit/8998df1511050f09e5ee1379e4c099cacdde7434
@@ -65,6 +67,16 @@ Fixes: 3712b42d4b1b ("Add layer1 over IP support")
         Signed-off-by: Greg Rose <g.v.rose@ciq.com>
 ```
 
+### Alternate commit sources
+When the commit to pick is not in mainline yet (e.g. it comes from a subsystem tree, CentOS stream or a stable branch), pass the source instead of `--commit`:
+```
+$ ciq-cherry-pick --jira "VULN-1234" --ciq-tag "cve CVE-2026-1234" \
+    --commit-source centos-stream-9 --commit-source-sha 5db6ef9847717329f12c5ea8aba7e9f588a980c0
+```
+The source is fetched from the remotes configured in `kt/data/upstream_sources.yaml` (a branch name such as `linux-6.12.y` is resolved against linux-stable).  The picked commit records the provenance with the `commit-source`, `commit-source-sha` and (optional) `commit-source-author` header tags; `commit` still names the mainline counterpart when one is known, or `-` otherwise.
+
+### Fixes: follow-ups
+By default the script also cherry-picks mainline commits whose `Fixes:` tag references the picked commit, tagging them `cve-bf`.  Use `--no-pick-fixes` to pick only the requested commit.
 
 ## kernel_build.sh and kernel_recompile_kabi.sh
 These are two scripts we use to compile, kabi test, and install the kernel to a VM of associated Major and Minor Release.
