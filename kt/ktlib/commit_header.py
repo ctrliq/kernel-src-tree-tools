@@ -124,12 +124,14 @@ class CommitHeader:
 
     def jiras(self) -> list:
         # Return a list of individual jira tickets. Handles both repeated
-        # `jira <ticket>` lines and comma-separated values on one line.
+        # `jira <ticket>` lines and comma- or whitespace-separated values on
+        # one line; splitting on commas alone leaves 'VULN-1 VULN-2' as one
+        # bogus ticket that still passes the VULN- filter.
         tickets = []
         for value in self._raw_tags.get("jira", [self.jira]):
             if not value:
                 continue
-            tickets += [t.strip() for t in value.split(",") if t.strip()]
+            tickets += [t.strip() for t in re.split(r"[,\s]+", value) if t.strip()]
         return tickets
 
     def upstream_commits(self) -> list:
@@ -216,7 +218,7 @@ class CommitHeader:
         cves = []
         for values in groups:
             for value in values:
-                cves += [_normalize_cve_value(c) for c in value.split(",") if c.strip()]
+                cves += [_normalize_cve_value(c) for c in re.split(r"[,\s]+", value) if c.strip()]
 
         return cves
 

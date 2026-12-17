@@ -316,6 +316,31 @@ def test_jiras_splits_comma_separated_values():
     assert CommitHeader().jiras() == []
 
 
+def test_jiras_splits_whitespace_separated_values():
+    """'jira VULN-1 VULN-2' on one line must yield two tickets; splitting on
+    commas alone left 'VULN-1 VULN-2' as one bogus ticket that still passes
+    the VULN- filter in jira_pr_check.py and reaches jira.issue()."""
+    assert CommitHeader(jira="VULN-100 VULN-200").jiras() == ["VULN-100", "VULN-200"]
+    # mixed separators
+    assert CommitHeader(jira="VULN-100, VULN-200 VULN-300").jiras() == [
+        "VULN-100",
+        "VULN-200",
+        "VULN-300",
+    ]
+
+
+def test_all_cves_splits_whitespace_separated_values():
+    assert CommitHeader(cve="CVE-2026-1111 CVE-2026-2222").all_cves() == [
+        "CVE-2026-1111",
+        "CVE-2026-2222",
+    ]
+    assert CommitHeader(cve="CVE-2026-1111,CVE-2026-2222 cve-2026-3333").all_cves() == [
+        "CVE-2026-1111",
+        "CVE-2026-2222",
+        "CVE-2026-3333",
+    ]
+
+
 def test_jiras_collects_repeated_lines():
     body = "subject line\n\njira VULN-100\njira VULN-200\ncve CVE-1\n\nbody\n"
     header = CommitHeader.from_commit_body(body)
