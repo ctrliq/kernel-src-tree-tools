@@ -373,6 +373,51 @@ def test_from_dict_unknown_none_values_not_collected():
     assert not header.extras
 
 
+# --- upstream_commits: value normalization ---
+
+
+def test_upstream_commits_takes_leading_sha_token():
+    """'commit <sha> upstream.' is how untagged stable commits begin their
+    body; the checker must look up the sha, not the whole string."""
+    body = f"subject\n\njira LE-1\ncommit {MAINLINE_SHA} upstream.\n\nbody\n"
+
+    header = CommitHeader.from_commit_body(commit_body=body)
+
+    assert header.commit == f"{MAINLINE_SHA} upstream."
+    assert header.upstream_commits() == [MAINLINE_SHA]
+
+
+def test_upstream_commits_ignores_capitalized_commit_prose():
+    """An untagged commit whose body starts 'Commit <sha> ("subject")
+    introduced ...' is upstream prose, not a CIQ commit tag: the keyword
+    regex is case-insensitive (to tolerate 'Cve CVE-...'), but only a
+    lowercase 'commit' keyword is a real tag - the pre-CommitHeader
+    checkers matched '^commit' case-sensitively."""
+    body = f'subject\n\nCommit {MAINLINE_SHA} ("x") introduced something\n\nbody\n'
+
+    header = CommitHeader.from_commit_body(commit_body=body)
+
+    assert header.commit is None
+    assert header.upstream_commits() == []
+
+
+def test_upstream_commits_ignores_url_values():
+    body = "subject\n\ncommit https://github.com/torvalds/linux/commit/" + MAINLINE_SHA + "\n\nbody\n"
+
+    header = CommitHeader.from_commit_body(commit_body=body)
+
+    assert header.upstream_commits() == []
+
+
+def test_upstream_commits_lowercases_and_collects_repeated_lines():
+    body = f"subject\n\ncommit {MAINLINE_SHA.upper()}\ncommit {SOURCE_SHA}\n\nbody\n"
+
+    header = CommitHeader.from_commit_body(commit_body=body)
+
+    assert header.upstream_commits() == [MAINLINE_SHA, SOURCE_SHA]
+    assert header.extract_upstream_name_and_sha() == (None, MAINLINE_SHA)
+
+
 # --- extract_upstream_name_and_sha ---
 
 

@@ -8,6 +8,11 @@ from typing import Optional
 from kt.ktlib.ciq_tag import CiqMsg
 
 CVE_NUMBER_RE = r"(?i)cve-\d{4}-\d+"
+# Leading hex token of a 'commit' tag value: 12-40 hex chars ending at a word
+# boundary (the pre-CommitHeader checkers accepted 12..40).  Trailing prose
+# ('commit <sha> upstream.' of stable-style commits) and URL values are not
+# shas a checker can look up.
+UPSTREAM_SHA_RE = re.compile(r"[0-9a-fA-F]{12,40}\b")
 
 
 def _normalize_cve_value(value: str) -> str:
@@ -76,7 +81,16 @@ class CommitHeader:
 
             tag_name = name.replace("-", "_")
             for v in value:  # Collect all tags.
+                # 'Commit <sha> ("subject") introduced ...' is upstream prose that
+                # the case-insensitive keyword match picks up at the start of an
+                # untagged body; only a lowercase 'commit' keyword is a CIQ commit
+                # tag (the pre-CommitHeader checkers matched '^commit'
+                # case-sensitively).
+                if tag_name == "commit" and v[1]._keyword != "commit":
+                    continue
                 raw.setdefault(tag_name, []).append(v[1]._value)
+            if tag_name not in raw:
+                continue
             msg_dict[tag_name] = raw[tag_name][0]  # use the first value for the tag
 
         header = cls.from_dict(msg_dict)
@@ -135,11 +149,19 @@ class CommitHeader:
         return tickets
 
     def upstream_commits(self) -> list:
-        # Return a list of upstream commits in a message, there should NOT be more than one but in the event there is
-        # return them all
-        if self._raw_tags and "commit" in self._raw_tags:
-            return [c for c in self._raw_tags["commit"] if c and c != "-"]
-        return [self.commit] if (self.commit and self.commit != "-") else []
+        # Upstream references from the commit tag: the leading hex token only,
+        # lowercased.  Tag values can carry trailing prose ('<sha> upstream.'
+        # in stable-style commits) or be URLs; neither is a sha a checker can
+        # look up.
+        values = self._raw_tags.get("commit") if self._raw_tags else [self.commit]
+        shas = []
+        for value in values or []:
+            if not value or value.strip() == "-":
+                continue
+            m = UPSTREAM_SHA_RE.match(value.strip())
+            if m:
+                shas.append(m.group(0).lower())
+        return shas
 
     def is_cve(self) -> bool:
         return self.cve or self.cve_bf or self.cve_pre
@@ -230,7 +252,8 @@ class CommitHeader:
         if self.commit_source_sha:
             return (self.commit_source, self.commit_source_sha)
 
-        if self.commit and self.commit != "-":
-            return (None, self.commit)
+        commits = self.upstream_commits()
+        if commits:
+            return (None, commits[0])
 
         return (None, None)
