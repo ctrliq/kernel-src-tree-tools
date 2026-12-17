@@ -310,6 +310,37 @@ def test_to_str_emits_one_line_per_repeated_tag():
     assert reparsed.all_cves() == ["CVE-2026-1", "CVE-2026-2"]
 
 
+def test_to_str_splits_comma_joined_cve_values():
+    """'--ciq-tag "cve CVE-A, cve CVE-B"' accumulates into one scalar value;
+    the commit message must carry one cve line per CVE so
+    check_kernel_commits.py compares the real CVE list (see primary_cves)."""
+    header = CommitHeader(jira="VULN-1", cve="CVE-2026-1111, CVE-2026-2222", commit=MAINLINE_SHA)
+
+    assert header.to_str().splitlines() == [
+        "jira VULN-1",
+        "cve CVE-2026-1111",
+        "cve CVE-2026-2222",
+        f"commit {MAINLINE_SHA}",
+    ]
+
+
+def test_to_str_writes_extras_before_upstream_diff():
+    """upstream-diff is a multiline tag running to the next blank line; extras
+    written after it were parsed back as part of its value and lost."""
+    header = CommitHeader(commit=MAINLINE_SHA, upstream_diff="|", extras={"feature": "tools_hv"})
+
+    text = header.to_str()
+    assert text.splitlines() == [
+        f"commit {MAINLINE_SHA}",
+        "feature tools_hv",
+        "upstream-diff |",
+    ]
+
+    reparsed = CommitHeader.from_commit_body(commit_body=f"subject\n\n{text}\n\nbody\n")
+    assert reparsed.extras == {"feature": "tools_hv"}
+    assert reparsed.upstream_diff == "|"
+
+
 def test_jiras_splits_comma_separated_values():
     assert CommitHeader(jira="VULN-100, VULN-200").jiras() == ["VULN-100", "VULN-200"]
     assert CommitHeader(jira="VULN-100").jiras() == ["VULN-100"]

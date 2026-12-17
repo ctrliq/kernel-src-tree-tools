@@ -113,8 +113,17 @@ class CommitHeader:
 
     def to_str(self) -> str:
         lines = []
+        # Single-line extras must be written before any multiline tag value
+        # (upstream-diff): a multiline tag runs to the next blank line, so
+        # anything written after it is parsed back as part of its value.
+        extra_lines = [f"{k.replace('_', '-')} {v}" for k, v in (self.extras or {}).items()]
         for key, value in asdict(self).items():
-            if key == "extras" or not value:
+            if key == "extras":
+                continue
+            if key == "upstream_diff" and extra_lines:
+                lines += extra_lines
+                extra_lines = []
+            if not value:
                 continue
             # Headers parsed from a commit body can repeat a tag (multiple
             # jira/cve/commit lines); serialize every occurrence as its own
@@ -126,13 +135,11 @@ class CommitHeader:
             for v in values:
                 if not v:
                     continue
-                if key == "jira" and "," in v:
-                    lines += [f"jira {t.strip()}" for t in v.split(",") if t.strip()]
+                if key in ("jira", "cve", "cve_bf", "cve_pre") and "," in v:
+                    lines += [f"{key.replace('_', '-')} {t.strip()}" for t in v.split(",") if t.strip()]
                 else:
                     lines.append(f"{key.replace('_', '-')} {v}")
-
-        if self.extras:
-            lines += [f"{k.replace('_', '-')} {v}" for k, v in self.extras.items()]
+        lines += extra_lines
 
         return "\n".join(lines)
 
