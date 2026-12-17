@@ -86,8 +86,14 @@ class CommitHeader:
 
     @classmethod
     def from_commit_body(cls, commit_body: str) -> CommitHeader:
-        if commit_body and not commit_body.endswith("\n"):
-            commit_body += "\n"
+        # A multiline tag value (upstream-diff, Empty-Commit) that runs to the
+        # end of the message needs a trailing blank line for the multiline
+        # boundary seeker (\n\s*\n) to terminate it; git only guarantees one
+        # final "\n".  Normalize instead of raising: jira_pr_check.py and
+        # run_interdiff.py call this on arbitrary PR commits and one odd
+        # message must not abort their whole report.
+        if commit_body and not commit_body.endswith("\n\n"):
+            commit_body += "\n" if commit_body.endswith("\n") else "\n\n"
         ciq_msg = CiqMsg(commit_body)
         return cls.from_ciq_msg(ciq_msg=ciq_msg)
 

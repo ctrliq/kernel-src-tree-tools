@@ -73,6 +73,36 @@ def test_from_commit_body_ignores_body_lines():
     assert header.commit == MAINLINE_SHA
 
 
+# --- multiline tag running to the end of the message ---
+
+
+def test_from_commit_body_multiline_tag_at_eof():
+    """A multiline tag value running to the end of the message without a
+    trailing blank line used to raise ValueError from TagPosition
+    (boundary_start >= boundary_end), aborting the whole jira_pr_check /
+    run_interdiff report over one commit."""
+    header = CommitHeader.from_commit_body(
+        commit_body="subject line\n\nupstream-diff | first line of explanation\n    continuation line\n"
+    )
+
+    assert header.upstream_diff == "| first line of explanation\n    continuation line"
+
+
+def test_from_commit_body_multiline_tag_at_eof_with_trailing_blank_line():
+    header = CommitHeader.from_commit_body(
+        commit_body="subject line\n\nupstream-diff | first line of explanation\n    continuation line\n\n"
+    )
+
+    assert header.upstream_diff == "| first line of explanation\n    continuation line"
+
+
+def test_from_commit_body_empty_commit_tag_at_eof():
+    # Empty-Commit is a multiline tag too; it lands in extras (no dataclass field).
+    header = CommitHeader.from_commit_body(commit_body="subject\n\nEmpty-Commit |\n")
+
+    assert header.extras == {"Empty_Commit": "|"}
+
+
 def test_from_commit_body_keeps_tags_after_custom_lines():
     """Unrecognized tag-shaped lines between recognized tags must not end the block.
 
