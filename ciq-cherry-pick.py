@@ -231,7 +231,7 @@ class CherryPickCommand:
             self._update_jira_failure(ticket_key=updated_commit_header.jira)
             raise e
 
-        # Cherry pick the fixed-by dependencies (opt-in via --pick-fixes)
+        # Cherry pick the fixed-by dependencies (on by default; opt out with --no-pick-fixes)
         if self._pick_fixes:
             try:
                 self._cherry_pick_fixes(original_commit_header=updated_commit_header)
@@ -420,11 +420,7 @@ def from_argsparse_to_commit_header(args: argparse.Namespace) -> CommitHeader:
     return CommitHeader.from_dict(header_fields)
 
 
-if __name__ == "__main__":
-    print("CIQ custom cherry picker")
-
-    logging.basicConfig(level=logging.INFO)
-
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument(
         "--commit",
@@ -476,8 +472,10 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--pick-fixes",
-        action="store_true",
-        help="Cherry pick Fixes: commits as well (cve-bf)",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Also cherry pick mainline commits whose Fixes: references this commit, tagged cve-bf "
+        "(default: on; use --no-pick-fixes to disable)",
     )
 
     parser.add_argument(
@@ -504,6 +502,15 @@ if __name__ == "__main__":
     parser.add_argument(
         "--vulns-dir", default="../vulns", help="Path to the kernel vulnerabilities repo (default: ../vulns)"
     )
+    return parser
+
+
+if __name__ == "__main__":
+    print("CIQ custom cherry picker")
+
+    logging.basicConfig(level=logging.INFO)
+
+    parser = build_parser()
     args = parser.parse_args()
 
     resolve_sha_alias(args=args, parser=parser)

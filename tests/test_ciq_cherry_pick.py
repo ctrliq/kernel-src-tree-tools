@@ -538,8 +538,8 @@ class TestCheckFixes:
 
 
 class TestCherryPickFixes:
-    def test_skipped_when_pick_fixes_not_set(self, cherry_pick_env):
-        """--pick-fixes is opt-in: without it follow-ups are never picked."""
+    def test_skipped_when_no_pick_fixes(self, cherry_pick_env):
+        """--no-pick-fixes disables follow-up picking."""
         mod, _, _ = cherry_pick_env
 
         cmd = mod.CherryPickCommand(args=make_args(pick_fixes=False))
@@ -558,6 +558,38 @@ class TestCherryPickFixes:
         command.full_cherry_pick(commit_header=CommitHeader(commit="a" * 40))
 
         command._cherry_pick_fixes.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# CLI: --pick-fixes default
+# ---------------------------------------------------------------------------
+
+
+class TestPickFixesDefault:
+    """Picking Fixes: follow-ups is on by default (mainline behavior, and
+    kernel-tools' cve_remediation_automation.py never passes the flag);
+    --no-pick-fixes is the opt-out."""
+
+    def test_default_on(self, cherry_pick_env):
+        mod, _, _ = cherry_pick_env
+
+        args = mod.build_parser().parse_args(["--commit", "a" * 40])
+
+        assert args.pick_fixes is True
+
+    def test_opt_out(self, cherry_pick_env):
+        mod, _, _ = cherry_pick_env
+
+        args = mod.build_parser().parse_args(["--commit", "a" * 40, "--no-pick-fixes"])
+
+        assert args.pick_fixes is False
+
+    def test_explicit_opt_in(self, cherry_pick_env):
+        mod, _, _ = cherry_pick_env
+
+        args = mod.build_parser().parse_args(["--commit", "a" * 40, "--pick-fixes"])
+
+        assert args.pick_fixes is True
 
     def test_followup_header_clears_source_provenance(self, cherry_pick_env):
         """A follow-up is a mainline commit: the copied header must lose the
