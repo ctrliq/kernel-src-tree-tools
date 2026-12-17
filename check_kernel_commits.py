@@ -273,15 +273,22 @@ def main():
 
                 # Check CVE if enabled
                 if args.check_cves:
-                    cve_id = commit_header.cve
+                    # CVEs from the `cve` tag only (not cve-bf/cve-pre, and not
+                    # the comma-joined scalar field): a PR can legitimately
+                    # carry several CVEs ('cve CVE-A, CVE-B', repeated cve
+                    # lines) and comparing against the first scalar reported a
+                    # false CVE-MISMATCH when upstream is associated with the
+                    # second one.
+                    cve_ids = commit_header.primary_cves()
+                    cve_id = ", ".join(cve_ids)  # display only
 
                     # Check if the upstream commit has a CVE associated with it
                     try:
                         found_cve = CIQ_find_matching_cve(vulns_repo=vulns_repo, kernel_repo=args.repo, hash_=uhash)
                         if found_cve:
-                            if cve_id:
+                            if cve_ids:
                                 # PR commit has a CVE reference - check if it matches
-                                if found_cve != cve_id:
+                                if found_cve not in cve_ids:
                                     any_findings = True
                                     if args.markdown:
                                         out_lines.append(
@@ -322,7 +329,7 @@ def main():
                                     out_lines.append("")  # blank line
                         else:
                             # The upstream commit has no CVE assigned
-                            if cve_id:
+                            if cve_ids:
                                 # PR commit claims a CVE but upstream has none
                                 any_findings = True
                                 if args.markdown:
@@ -344,7 +351,7 @@ def main():
                                     out_lines.append("")  # blank line
                     except (subprocess.SubprocessError, OSError) as e:
                         # Error running cve_search
-                        if cve_id:
+                        if cve_ids:
                             any_findings = True
                             if args.markdown:
                                 out_lines.append(

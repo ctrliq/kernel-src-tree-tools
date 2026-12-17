@@ -221,6 +221,18 @@ class CommitHeader:
             if moved:
                 self._raw_tags["cve_bf"] = moved
 
+    def primary_cves(self) -> list:
+        """CVE numbers from the `cve` tag only (not cve-bf / cve-pre); comma or
+        whitespace lists split.
+
+        check_kernel_commits.py compares the commit against upstream CVE
+        associations; the pre-CommitHeader checker matched only the 'cve' tag
+        ('(?<!\\S)cve\\s+(CVE-...)'), never cve-bf/cve-pre.  Including those
+        would turn the CVE-MISSING warning for cve-bf commits into a
+        CVE-MISMATCH error."""
+        values = self._raw_tags.get("cve") if self._raw_tags else ([self.cve] if self.cve else [])
+        return [_normalize_cve_value(c) for v in values or [] for c in re.split(r"[,\s]+", v) if c.strip()]
+
     def all_cves(self) -> list:
         """Return a list of cve numbers.
 
