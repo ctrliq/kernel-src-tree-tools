@@ -189,9 +189,23 @@ def main():
                 # Make sure the objects are available locally so interdiff works.
                 # commit-source can be a remote name (e.g. centos-stream-9) or a
                 # branch (e.g. linux-6.12.y); fetch_for_commit_source handles both.
-                upstream_remotes.fetch_for_commit_source(
-                    commit_source=upstream_remote, sha=upstream_hash, repo_dir=args.repo
-                )
+                try:
+                    upstream_remotes.fetch_for_commit_source(
+                        commit_source=upstream_remote, sha=upstream_hash, repo_dir=args.repo
+                    )
+                except RuntimeError as e:
+                    # Unresolvable commit-source (e.g. linux-5.15.y-queue): fall
+                    # back to the mainline counterpart recorded in the 'commit'
+                    # tag, like the pre-CommitHeader script did, instead of
+                    # erroring the commit out of the report.
+                    mainline = commit_header.upstream_commits()
+                    if not mainline:
+                        raise
+                    print(
+                        f"[WARN] {pr_commit_desc}: {e}; falling back to mainline {mainline[0][:12]}",
+                        file=sys.stderr,
+                    )
+                    upstream_hash = mainline[0]
         except RuntimeError as e:
             # Handle errors getting commit information
             any_differences = True
