@@ -141,6 +141,25 @@ def test_cve_bf_only_commits_are_not_cve_mismatches(ckc_env, monkeypatch, capsys
     assert "CVE-MISSING" in captured.out
 
 
+# --- note/warn diagnostics go to stderr (review item 2) ---
+
+
+def test_untagged_commit_note_goes_to_stderr(ckc_env, monkeypatch, capsys):
+    """The workflow pipes stdout through tee into the PR comment and treats
+    every line besides the success message as a finding; the [NOTE] for
+    untagged commits must stay on stderr or every PR with an untagged
+    commit gets a spurious 'Upstream Linux Kernel Commit Check' comment."""
+    mod, repo_dir, upstream_sha, add_pr_commit = ckc_env
+    add_pr_commit("untagged: some subject\n\njust a body, no commit tag\n")
+
+    _run(mod, monkeypatch, repo_dir)
+
+    captured = capsys.readouterr()
+    assert captured.out.strip() == SUCCESS_STDOUT
+    assert "[NOTE]" in captured.err
+    assert "Mainline commit not present" in captured.err
+
+
 # --- upstream sha extraction through the checker (review item 5) ---
 
 

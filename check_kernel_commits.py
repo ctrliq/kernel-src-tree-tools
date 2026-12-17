@@ -128,14 +128,20 @@ def main():
         try:
             commit_header = CommitHeader.from_commit_body(commit_body=msg)
         except Exception as e:
+            # stderr, not stdout: the workflow tees stdout into the PR comment
+            # and treats every line besides the success message as a finding
             print(
-                f"[WARN] Could not parse commit header for {pr_commit_desc}: {e}; skipping header checks for this commit"
+                f"[WARN] Could not parse commit header for {pr_commit_desc}: {e}; skipping header checks for this commit",
+                file=sys.stderr,
             )
             continue
 
         uhashes = commit_header.upstream_commits()
         if not uhashes:
-            print(f"[NOTE]: Mainline commit not present for {pr_commit_desc}, no extra checks for this commit")
+            print(
+                f"[NOTE]: Mainline commit not present for {pr_commit_desc}, no extra checks for this commit",
+                file=sys.stderr,
+            )
             continue
         for uhash in uhashes:
             short_uhash = uhash[:12]
