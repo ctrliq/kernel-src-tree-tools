@@ -516,7 +516,7 @@ if __name__ == "__main__":
     commit_header = from_argsparse_to_commit_header(args)
     if commit_header.extract_upstream_name_and_sha() == (None, None):
         parser.error("nothing to cherry-pick: provide --commit/--sha, or --commit-source-sha")
-    print(commit_header)
+    print(f"Commit header:\n{commit_header.to_str()}")
 
     try:
         cherry_pick_command.full_cherry_pick(commit_header=commit_header)

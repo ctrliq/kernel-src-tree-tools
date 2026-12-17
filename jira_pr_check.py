@@ -155,12 +155,35 @@ def main():
             sys.exit(1)
 
         commit_msg = result.stdout.strip()
-        commit_header = CommitHeader.from_commit_body(commit_body=commit_msg)
-        print(commit_header)
         lines = commit_msg.split("\n")
 
         # Extract summary line (first line)
         summary = lines[0] if lines else ""
+
+        # One unparseable commit must not abort the whole report (mirrors
+        # check_kernel_commits.py); its header checks are skipped.
+        try:
+            commit_header = CommitHeader.from_commit_body(commit_body=commit_msg)
+        except Exception as e:
+            print(
+                f"[WARN] Could not parse commit header for {sha[:12]} ({summary}): {e}; "
+                "skipping header checks for this commit",
+                file=sys.stderr,
+            )
+            commits_data.append(
+                {
+                    "sha": sha,
+                    "summary": summary,
+                    "header": None,
+                    "full_message": commit_msg,
+                    "vuln_tickets": [],
+                    "lts_match": None,
+                    "issues": [
+                        {"type": "warning", "vuln_id": sha[:12], "message": f"Commit header could not be parsed: {e}"}
+                    ],
+                }
+            )
+            continue
 
         vuln_tickets = [t.upper() for t in commit_header.jiras() if t.upper().startswith("VULN-")]
         commit_cves = commit_header.all_cves()
