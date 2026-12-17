@@ -231,8 +231,18 @@ def CIQ_commit_exists_in_branch(repo, pr_branch, upstream_hash_, interval=None):
     check the interval[0]..interval[1], otherwise the whole history of the pr_branch will be used.
     """
 
-    # First check if the commit has been backported by CIQ
-    git_command = ["log", pr_branch, "--grep", "^commit " + upstream_hash_]
+    # First check if the commit has been backported by CIQ: recorded with a
+    # 'commit' tag (mainline pick), or as an alternate-source pick where only
+    # 'commit-source-sha' carries the upstream hash (multiple --grep patterns
+    # are OR-ed by git).
+    git_command = [
+        "log",
+        pr_branch,
+        "--grep",
+        "^commit " + upstream_hash_,
+        "--grep",
+        "^commit-source-sha " + upstream_hash_,
+    ]
     if interval:
         oldest_commit, newest_commit = interval
         git_command.append(f"{oldest_commit}..{newest_commit}")
