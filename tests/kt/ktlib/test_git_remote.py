@@ -280,6 +280,28 @@ class TestFetchForCommitSource:
         remotes.fetch_for_commit_source(commit_source="linux-6.12.y", sha=sha, repo_dir=repo_dir)
         local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
 
+    def test_shared_branch_name_tries_next_remote(self, local_repo, bare_remote, tmp_path):
+        """Two remotes carry the same branch name (both CentOS streams have
+        main); the sha only exists on the second one."""
+        second = tmp_path / "second.git"
+        Repo.init(str(second), bare=True)
+        sha = _make_source_commit(second, "main second")
+        remotes = UpstreamRemotes.from_dict(data={"centos-stream-9": str(bare_remote), "centos-stream-10": str(second)})
+
+        remotes.fetch_for_commit_source(commit_source="main", sha=sha, repo_dir=Path(str(local_repo.working_dir)))
+
+        local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
+
+    def test_branch_without_the_sha_raises(self, local_repo, bare_remote):
+        """The branch exists but no remote has the sha on it: report it here
+        instead of returning as if the commit were available."""
+        remotes = UpstreamRemotes.from_dict(data={"centos-stream-9": str(bare_remote)})
+
+        with pytest.raises(RuntimeError, match="nor a branch carrying the commit"):
+            remotes.fetch_for_commit_source(
+                commit_source="main", sha="4" * 40, repo_dir=Path(str(local_repo.working_dir))
+            )
+
     def test_branch_source_unknown_branch_raises(self, local_repo, bare_remote):
         remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
 

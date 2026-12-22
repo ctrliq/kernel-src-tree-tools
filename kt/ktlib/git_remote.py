@@ -119,8 +119,8 @@ class UpstreamRemotes:
           1. sha already resolvable locally -> no-op (no network).
           2. commit_source is an upstream_sources.yaml key -> fetch that remote.
           3. commit_source is a branch -> ls-remote the configured remotes (ref
-             query only, no objects) and fetch the first one carrying
-             refs/heads/<branch>.
+             query only, no objects) and fetch refs/heads/<branch> from each one
+             carrying it until sha resolves.
           4. Otherwise raise RuntimeError.
 
         Raises:
@@ -149,11 +149,14 @@ class UpstreamRemotes:
             if ls.strip():
                 logging.info(f"branch {commit_source} found on remote {git_remote_info.name}, fetching")
                 git_remote_info.fetch(repo_dir=repo_dir, branch=commit_source)
-                return
+                # Remotes can share a branch name (both CentOS streams use "main").
+                if _sha_in_local_repo(repo_dir=repo_dir, sha=sha):
+                    return
+                logging.warning(f"{sha} is not on {git_remote_info.name}/{commit_source}, trying the next remote")
 
         raise RuntimeError(
             f"commit-source '{commit_source}' is neither an upstream source "
-            f"({list(self.remotes.keys())}) nor a branch on any of them; "
-            f"and sha {sha} is not available locally. "
+            f"({list(self.remotes.keys())}) nor a branch carrying "
+            f"the commit on any of them; and sha {sha} is not available locally. "
             f"Fetch the branch manually and retry."
         )
