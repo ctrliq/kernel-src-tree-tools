@@ -54,10 +54,12 @@ def get_short_hash_and_subject(repo, sha):
 
 def extract_upstream_hash(msg):
     """Extract the upstream commit hash from a commit message.
-    Looks for lines like 'commit <hash>' in the commit message."""
-    match = re.search(r"^commit\s+([0-9a-fA-F]{12,40})", msg, re.MULTILINE)
-    if match:
-        return match.group(1)
+    Looks for lines like 'commit <hash>' in the commit message, then for
+    'commit-source-sha <hash>': a source-only pick records 'commit -'."""
+    for tag in ("commit", "commit-source-sha"):
+        match = re.search(rf"^{tag}\s+([0-9a-fA-F]{{12,40}})", msg, re.MULTILINE)
+        if match:
+            return match.group(1)
     return None
 
 
