@@ -347,9 +347,12 @@ def full_cherry_pick(
     mainline counterpart for the 'commit' line ('-' when unknown).
     """
 
-    # Double check if cve number and jira matches the actual commit
+    # Double check if cve number and jira matches the actual commit. CVE records
+    # are looked up by mainline sha, so prefer the mainline counterpart of an
+    # alternate-source pick when it is known.
+    cve_sha = mainline_commit if mainline_commit and mainline_commit != "-" else sha
     updated_ciq_tags, updated_jira_ticket = check_cve_number(
-        sha=sha,
+        sha=cve_sha,
         ciq_tags=ciq_tags,
         jira_ticket=jira_ticket,
         jira_instance=jira_instance,

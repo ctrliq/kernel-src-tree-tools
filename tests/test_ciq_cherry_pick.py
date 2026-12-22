@@ -803,6 +803,33 @@ class TestFullCherryPickSource:
         assert mod.cherry_pick_fixes.call_args.kwargs["sha"] == mainline_sha
         mod.update_jira_success.assert_called_once()
 
+    @pytest.mark.parametrize("mainline_commit, expected", [("a" * 40, "a" * 40), ("-", "5" * 40), (None, "5" * 40)])
+    def test_cve_lookup_prefers_mainline_counterpart(self, cherry_pick_env, mainline_commit, expected):
+        """cve_search only knows mainline shas: a source pick with a known
+        counterpart is looked up by it, anything else by the picked sha. The
+        source sha is still what gets picked."""
+        mod, repo, tmp_path = cherry_pick_env
+        self._make_cmd(mod)
+        mod.CIQ_find_matching_cve = MagicMock(return_value="CVE-2026-0002")
+
+        source_sha = "5" * 40
+        mod.full_cherry_pick(
+            sha=source_sha,
+            ciq_tags=["cve CVE-2026-0001"],
+            jira_ticket="VULN-1",
+            upstream_ref="origin/kernel-mainline",
+            ignore_fixes_check=True,
+            jira_instance=None,
+            vulns_repo="../vulns",
+            jira_dry_run=False,
+            commit_source_tags=[f"commit-source-sha {source_sha}"] if mainline_commit else None,
+            mainline_commit=mainline_commit,
+        )
+
+        assert mod.CIQ_find_matching_cve.call_args.kwargs["hash_"] == expected
+        assert mod.cherry_pick.call_args.kwargs["sha"] == source_sha
+        assert mod.cherry_pick.call_args.kwargs["ciq_tags"] == ["cve CVE-2026-0002"]
+
     def test_mainline_pick_unchanged(self, cherry_pick_env):
         """Without source parameters full_cherry_pick behaves exactly as
         before: fixes are looked up for the picked (mainline) sha."""
