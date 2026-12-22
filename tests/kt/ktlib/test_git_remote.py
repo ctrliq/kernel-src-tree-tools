@@ -203,6 +203,23 @@ class TestFetchForCommitSource:
             commit_source="linux-6.12.y", sha=sha, repo_dir=Path(str(local_repo.working_dir))
         )
 
+    @pytest.mark.parametrize(
+        "commit_source, confirmed",
+        [("linux-6.12.y", True), ("linux-stable", True), ("linux-6.12.y-typo", False), ("linux-6.6.y", False)],
+    )
+    def test_sha_local_warns_on_unconfirmed_source(self, local_repo, bare_remote, caplog, commit_source, confirmed):
+        """With the sha already local nothing is fetched, so a mistyped label
+        would be recorded silently; warn unless a local ref confirms it."""
+        sha = _make_source_commit(bare_remote, "linux-6.12.y main")
+        _make_source_commit(bare_remote, "linux-6.6.y main")
+        local_repo.create_remote("linux-stable", str(bare_remote)).fetch()
+
+        UpstreamRemotes.from_dict(data={}).fetch_for_commit_source(
+            commit_source=commit_source, sha=sha, repo_dir=Path(str(local_repo.working_dir))
+        )
+
+        assert ("no local remote branch confirms" in caplog.text) is not confirmed
+
     def test_remote_name_source_fetches_that_remote(self, local_repo, bare_remote):
         """commit_source matching an upstream_sources.yaml key -> that remote fetched."""
         sha = _make_source_commit(bare_remote, "seedcommit main")

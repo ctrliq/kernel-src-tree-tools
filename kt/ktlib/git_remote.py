@@ -21,6 +21,18 @@ def _sha_in_local_repo(repo_dir: Path, sha: str) -> bool:
         return False
 
 
+def _sha_on_commit_source(repo_dir: Path, commit_source: str, sha: str) -> bool:
+    """True if a local remote-tracking ref confirms that commit_source (a remote
+    name, or a branch on any remote) contains sha. Never touches the network."""
+    try:
+        refs = Repo(repo_dir).git.for_each_ref(
+            f"--contains={sha}", f"refs/remotes/{commit_source}", f"refs/remotes/*/{commit_source}"
+        )
+        return bool(refs)
+    except GitCommandError:
+        return False
+
+
 def _raise_runtime_error(e: Exception):
     """Translate git/network failures into RuntimeError so callers can report
     an actionable error (ciq-cherry-pick exits with the reason instead of a
@@ -109,7 +121,8 @@ class UpstreamRemotes:
             remotes.
 
         Resolution order:
-          1. sha already resolvable locally -> no-op (no network).
+          1. sha already resolvable locally -> no-op (no network); warn if no
+             local remote-tracking ref confirms that commit_source contains it.
           2. commit_source is an upstream_sources.yaml key -> fetch that remote.
           3. commit_source is a branch -> ls-remote the configured remotes (ref
              query only, no objects) and fetch the first one carrying
@@ -121,6 +134,11 @@ class UpstreamRemotes:
         """
         # 1. Fast path: objects are already local.
         if _sha_in_local_repo(repo_dir=repo_dir, sha=sha):
+            if not _sha_on_commit_source(repo_dir=repo_dir, commit_source=commit_source, sha=sha):
+                logging.warning(
+                    f"{sha} is available locally, but no local remote branch confirms it comes from "
+                    f"commit-source '{commit_source}'; check the name, it is recorded as given"
+                )
             return
 
         # 2. Remote-name provenance (upstream_sources.yaml key).
