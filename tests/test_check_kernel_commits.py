@@ -140,3 +140,17 @@ def test_mainline_anchor_still_checked_with_source_tags(ckc_env, monkeypatch, ca
     captured = capsys.readouterr()
     assert "NOTFOUND" in captured.out
     assert UNKNOWN_SHA[:12] in captured.out
+
+
+def test_mainline_sha_repeated_in_stable_body_is_reported_once(ckc_env, monkeypatch, capsys):
+    """Stable commits often open with 'commit <sha> upstream.', repeating the
+    sha on the 'commit' tag line; its findings must not be printed twice."""
+    mod, repo_dir, upstream_sha, add_pr_commit = ckc_env
+    add_pr_commit(
+        f"backport: fix something\n\njira LE-1\ncommit-source linux-6.12.y\ncommit-source-sha {upstream_sha}\n"
+        f"commit {UNKNOWN_SHA}\n\ncommit {UNKNOWN_SHA} upstream.\n\nbody\n"
+    )
+
+    _run(mod, monkeypatch, repo_dir)
+
+    assert capsys.readouterr().out.count("[NOTFOUND]") == 1
