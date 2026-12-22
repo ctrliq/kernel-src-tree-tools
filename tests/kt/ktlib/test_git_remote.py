@@ -236,6 +236,31 @@ class TestFetchForCommitSource:
         assert any("linux-6.12.y" in ref for ref in refs)
         local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
 
+    @pytest.mark.parametrize("commit_source", ["linux-6.12.y", "linux-stable"])
+    def test_existing_remote_limited_to_another_branch(self, local_repo, bare_remote, commit_source):
+        """An existing remote set up for one branch (git remote add -t) still
+        gets the source commit, by branch label or by remote name."""
+        sha = _make_source_commit(bare_remote, "linux-6.12.y main")
+        local_repo.git.remote("add", "-t", "main", "linux-stable", str(bare_remote))
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
+
+        remotes.fetch_for_commit_source(
+            commit_source=commit_source, sha=sha, repo_dir=Path(str(local_repo.working_dir))
+        )
+
+        local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
+
+    def test_branch_source_fetches_only_that_branch(self, local_repo, bare_remote):
+        """Resolving one branch must not pull every other branch of the remote."""
+        sha = _make_source_commit(bare_remote, "linux-6.12.y main")
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
+
+        remotes.fetch_for_commit_source(
+            commit_source="linux-6.12.y", sha=sha, repo_dir=Path(str(local_repo.working_dir))
+        )
+
+        assert [r.name for r in local_repo.remotes["linux-stable"].refs] == ["linux-stable/linux-6.12.y"]
+
     def test_branch_probe_uses_existing_remote_url(self, local_repo, bare_remote, tmp_path):
         """An existing remote pointing at another repo is fetched from its own
         url, so that url is probed too: a branch only the configured url

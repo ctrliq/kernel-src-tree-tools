@@ -49,9 +49,11 @@ class GitRemoteInfo:
         repo = Repo(repo_dir)
         return repo.remotes[self.name].url if self.name in repo.remotes else self.url
 
-    def fetch(self, repo_dir: Path = "."):
+    def fetch(self, repo_dir: Path = ".", branch: str = "*"):
         """
-        Fetch remote repo_dir.
+        Fetch branch (default: all branches) from the remote into repo_dir. The
+        refspec is explicit, so an existing remote limited to other branches
+        still gets the requested one.
 
         Raises:
             RuntimeError: if adding or fetching the remote fails (network,
@@ -73,7 +75,7 @@ class GitRemoteInfo:
                 f"different from configured {self.url}; fetching from the existing url"
             )
         try:
-            remote.fetch()
+            remote.fetch(f"+refs/heads/{branch}:refs/remotes/{self.name}/{branch}")
         except GitCommandError as e:
             _raise_runtime_error(e)
 
@@ -146,7 +148,7 @@ class UpstreamRemotes:
                 continue
             if ls.strip():
                 logging.info(f"branch {commit_source} found on remote {git_remote_info.name}, fetching")
-                git_remote_info.fetch(repo_dir=repo_dir)
+                git_remote_info.fetch(repo_dir=repo_dir, branch=commit_source)
                 return
 
         raise RuntimeError(
