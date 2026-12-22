@@ -27,6 +27,7 @@ This will produce a comment message like:
 https://github.com/ctrliq/kernel-src-tree/commit/8998df1511050f09e5ee1379e4c099cacdde7434
 ```
 mISDN: fix use-after-free bugs in l1oip timer handlers
+
 jira VULN-168
 cve CVE-2022-3565
 commit-author Duoming Zhou <duoming@zju.edu.cn>
@@ -77,9 +78,9 @@ The commit message records the provenance with the `commit-source` and `commit-s
 jira VULN-1234
 cve CVE-2026-1234
 commit-author Yucheng Lu <kanolyc@gmail.com>
-commit -
 commit-source centos-stream-9
 commit-source-sha 5db6ef9847717329f12c5ea8aba7e9f588a980c0
+commit -
 ```
 
 ## kernel_build.sh and kernel_recompile_kabi.sh
