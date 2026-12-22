@@ -44,6 +44,11 @@ class GitRemoteInfo:
         repo = Repo(repo_dir)
         repo.create_remote(name=self.name, url=self.url)
 
+    def effective_url(self, repo_dir: Path = "."):
+        """The url fetch() uses: an existing remote's url wins over the configured one."""
+        repo = Repo(repo_dir)
+        return repo.remotes[self.name].url if self.name in repo.remotes else self.url
+
     def fetch(self, repo_dir: Path = "."):
         """
         Fetch remote repo_dir.
@@ -132,10 +137,12 @@ class UpstreamRemotes:
         # An unreachable remote (network down, repo moved) must not abort
         # resolution; log it and try the remaining candidates.
         for git_remote_info in self.remotes.values():
+            # Probe what fetch() will actually fetch from.
+            url = git_remote_info.effective_url(repo_dir=repo_dir)
             try:
-                ls = Repo(repo_dir).git.ls_remote(git_remote_info.url, f"refs/heads/{commit_source}")
+                ls = Repo(repo_dir).git.ls_remote(url, f"refs/heads/{commit_source}")
             except GitCommandError as e:
-                logging.warning(f"could not probe remote {git_remote_info.name} ({git_remote_info.url}): {e}")
+                logging.warning(f"could not probe remote {git_remote_info.name} ({url}): {e}")
                 continue
             if ls.strip():
                 logging.info(f"branch {commit_source} found on remote {git_remote_info.name}, fetching")

@@ -236,6 +236,25 @@ class TestFetchForCommitSource:
         assert any("linux-6.12.y" in ref for ref in refs)
         local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
 
+    def test_branch_probe_uses_existing_remote_url(self, local_repo, bare_remote, tmp_path):
+        """An existing remote pointing at another repo is fetched from its own
+        url, so that url is probed too: a branch only the configured url
+        carries must not count as found there."""
+        sha = _make_source_commit(bare_remote, "linux-6.12.y main")
+        other = tmp_path / "other.git"
+        Repo.init(str(other), bare=True)
+        local_repo.create_remote("linux-stable", str(other))
+        repo_dir = Path(str(local_repo.working_dir))
+
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
+        with pytest.raises(RuntimeError, match="neither an upstream source"):
+            remotes.fetch_for_commit_source(commit_source="linux-6.12.y", sha=sha, repo_dir=repo_dir)
+
+        # A later candidate that does carry the branch is used.
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote), "mirror": str(bare_remote)})
+        remotes.fetch_for_commit_source(commit_source="linux-6.12.y", sha=sha, repo_dir=repo_dir)
+        local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
+
     def test_branch_source_unknown_branch_raises(self, local_repo, bare_remote):
         remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
 
