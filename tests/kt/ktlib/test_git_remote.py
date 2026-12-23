@@ -192,6 +192,13 @@ def _make_source_commit(target, msg="source commit"):
     return repo.index.commit(msg).hexsha
 
 
+def _break_fetch(bare, sha):
+    """Drop the file contents of commit sha from a bare remote: ls-remote still
+    advertises its branch, but fetching it fails."""
+    blob = Repo(str(bare)).git.rev_parse(f"{sha}:src.txt")
+    (Path(str(bare)) / "objects" / blob[:2] / blob[2:]).unlink()
+
+
 class TestFetchForCommitSource:
     def test_sha_local_is_noop(self, local_repo):
         """Objects already local -> no fetch, no network."""
@@ -308,6 +315,34 @@ class TestFetchForCommitSource:
         remotes.fetch_for_commit_source(commit_source="main", sha=sha, repo_dir=Path(str(local_repo.working_dir)))
 
         local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
+
+    def test_fetch_failure_tries_next_remote(self, local_repo, bare_remote, tmp_path, caplog):
+        """The first remote advertises the branch but fetching it fails; a
+        later remote carrying the same branch is still tried."""
+        _break_fetch(bare_remote, _make_source_commit(bare_remote, "linux-6.12.y broken"))
+        second = tmp_path / "second.git"
+        Repo.init(str(second), bare=True)
+        sha = _make_source_commit(second, "linux-6.12.y good")
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote), "mirror": str(second)})
+
+        remotes.fetch_for_commit_source(
+            commit_source="linux-6.12.y", sha=sha, repo_dir=Path(str(local_repo.working_dir))
+        )
+
+        local_repo.git.rev_parse("--verify", f"{sha}^{{commit}}")
+        assert "could not fetch linux-6.12.y from remote linux-stable" in caplog.text
+
+    def test_fetch_failure_reason_is_reported(self, local_repo, bare_remote):
+        """With no other remote to try, the error says which remote failed and
+        why, not only that the branch was not found."""
+        sha = _make_source_commit(bare_remote, "linux-6.12.y broken")
+        _break_fetch(bare_remote, sha)
+        remotes = UpstreamRemotes.from_dict(data={"linux-stable": str(bare_remote)})
+
+        with pytest.raises(RuntimeError, match="(?s)Failed remotes: linux-stable: git operation failed"):
+            remotes.fetch_for_commit_source(
+                commit_source="linux-6.12.y", sha=sha, repo_dir=Path(str(local_repo.working_dir))
+            )
 
     def test_branch_without_the_sha_raises(self, local_repo, bare_remote):
         """The branch exists but no remote has the sha on it: report it here

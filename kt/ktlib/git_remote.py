@@ -154,8 +154,9 @@ class UpstreamRemotes:
             return
 
         # 3. Branch-style provenance: find a configured remote carrying the branch.
-        # An unreachable remote (network down, repo moved) must not abort
-        # resolution; log it and try the remaining candidates.
+        # A remote that cannot be probed or fetched (network down, repo moved)
+        # must not abort resolution; log it and try the remaining candidates.
+        failures = []
         for git_remote_info in self.remotes.values():
             # Probe what fetch() will actually fetch from.
             url = git_remote_info.effective_url(repo_dir=repo_dir)
@@ -163,10 +164,16 @@ class UpstreamRemotes:
                 ls = Repo(repo_dir).git.ls_remote(url, f"refs/heads/{commit_source}")
             except GitCommandError as e:
                 logging.warning(f"could not probe remote {git_remote_info.name} ({url}): {e}")
+                failures.append(f"{git_remote_info.name}: {e}")
                 continue
             if ls.strip():
                 logging.info(f"branch {commit_source} found on remote {git_remote_info.name}, fetching")
-                git_remote_info.fetch(repo_dir=repo_dir, branch=commit_source)
+                try:
+                    git_remote_info.fetch(repo_dir=repo_dir, branch=commit_source)
+                except RuntimeError as e:
+                    logging.warning(f"could not fetch {commit_source} from remote {git_remote_info.name} ({url}): {e}")
+                    failures.append(f"{git_remote_info.name}: {e}")
+                    continue
                 # Remotes can share a branch name (both CentOS streams use "main").
                 if _sha_in_local_repo(repo_dir=repo_dir, sha=sha):
                     return
@@ -176,5 +183,5 @@ class UpstreamRemotes:
             f"commit-source '{commit_source}' is neither an upstream source "
             f"({list(self.remotes.keys())}) nor a branch carrying "
             f"the commit on any of them; and sha {sha} is not available locally. "
-            f"Fetch the branch manually and retry."
+            f"Fetch the branch manually and retry." + (f" Failed remotes: {'; '.join(failures)}" if failures else "")
         )
