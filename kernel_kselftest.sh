@@ -42,7 +42,7 @@ fi
 # So we can detect what version of Rocky we are running on
 . /etc/os-release
 
-run_kselftest() {
+install_kselftest() {
 
     mkdir -p "$KSELFTEST_LOG_DIR"
 
@@ -57,6 +57,9 @@ run_kselftest() {
 	    FORCE_TARGETS=$force_targets \
 	    SKIP_TARGETS="$SKIP_TARGETS" \
 	    INSTALL_PATH="$KSELFTEST_PATH"
+}
+
+run_kselftest() {
 
     if [ -n "$timed_opt" ] &&
       ! "$KSELFTEST_PATH/run_kselftest.sh" -h | grep -q -- --timed; then
@@ -127,4 +130,5 @@ if ! grep -q '^CONFIG_LIVEPATCH=y' .config ; then
     SKIP_TARGETS="$SKIP_TARGETS livepatch"
 fi
 
+install_kselftest
 run_kselftest
